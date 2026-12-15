@@ -9,7 +9,7 @@ const TEXT_PRIMARY = THEME.textPrimary || "#ededee";
 const TEXT_SECONDARY = THEME.textSecondary || "#8b8b8f";
 const BODY_FONT = THEME.bodyFont || "'Inter', system-ui, sans-serif";
 const FALLBACK_NARRATIVE = window.__OPENCAST_FALLBACK_NARRATIVE__ || "No analysis available yet.";
-const SCHEMA_VERSION = "2.0.0"; // must equal SCHEMA_VERSION in src/expected_score.py
+const SCHEMA_MAJOR = "2"; // major part of SCHEMA_VERSION in src/expected_score.py. Minor versions only add fields.
 const ENGINE_NUMBERS = ["engine_cp", "engine_reference_score", "human_win_rate", "human_draw_rate", "human_loss_rate", "human_expected_score", "human_games", "delta"];
 const TIER_TOOLTIP = "T1: >=1000 avg monthly games + >=24 months -> model-selected forecast + engine evaluation\nT2: 400-999 avg monthly games -> model-selected trend, no engine delta\nT3: <400 avg monthly games -> descriptive stats only";
 
@@ -62,6 +62,10 @@ function hexToRgba(hexColor, alpha) {
 	const g = parseInt(h.slice(2, 4), 16);
 	const b = parseInt(h.slice(4, 6), 16);
 	return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function isCompatible(record) {
+	return String(record.schema_version || "").split(".")[0] === SCHEMA_MAJOR;
 }
 
 function computeOlsTrend(actuals) {
@@ -374,28 +378,24 @@ function renderStructuralBreaks(data) {
 function renderLinesDrivingTrend(data) {
 	const box = document.getElementById("lines-box");
 	const lines = Array.isArray(data.lines_driving_trend) ? data.lines_driving_trend : [];
-	const MIN_LINE_GAMES = 5;
-	const MIN_LINE_SHARE = 0.005;
-	if (!lines.length) {
+	if (!lines.length || !isCompatible(data)) { // 1.x shifts compare wrong months and tiny samples
 		box.style.display = "none";
 		clearNode(box);
 		return;
 	}
 	const fmtPct = (v) => (v != null ? (v * 100).toFixed(2) + "%" : "—");
-	const fmtPp = (v) => { if (v == null) return "—"; const pp = (v * 100).toFixed(2); return (v >= 0 ? "+" : "") + pp + "%"; };
+	const fmtPp = (v) => { if (v == null) return "—"; const pp = (v * 100).toFixed(2); return (v >= 0 ? "+" : "") + pp + " pp"; };
 	clearNode(box);
 	box.style.display = "block";
 	box.appendChild(safeText("h3", "Lines Driving The Trend"));
 	const trackedMonth = (data.latest_tracked_month || "").slice(0, 7);
 	const linesMonth = lines[0] && lines[0].month ? String(lines[0].month).slice(0, 7) : "";
-	let asOf;
-	if (linesMonth && trackedMonth && linesMonth !== trackedMonth) {
-		asOf = `Top move choices by volume and 12-month win-rate movement. Move lines observed in ${linesMonth}; latest observed month for the opening is ${trackedMonth} (completeness not verified).`;
-	} else {
-		const asOfMonth = trackedMonth || linesMonth;
-		asOf = asOfMonth
-			? `Top move choices by volume and 12-month win-rate movement. Latest observed month: ${asOfMonth} (completeness not verified).`
-			: "Top move choices by volume and 12-month win-rate movement.";
+	const observedMonth = (data.latest_observed_month || "").slice(0, 7);
+	const month = linesMonth || trackedMonth;
+	let asOf = "Top move choices by volume and 12-month win-rate movement.";
+	if (month) asOf += ` Move lines are from ${month}.`;
+	if (month && observedMonth > month && data.data_completeness !== "accepted") {
+		asOf += ` Newer games exist up to ${observedMonth}, but that month is ${String(data.data_completeness || "unverified").replaceAll("_", " ")} and left out.`;
 	}
 	box.appendChild(setStyle(safeText("p", asOf), `margin:0.25rem 0 0.8rem;color:${TEXT_SECONDARY};font-size:0.8rem;`));
 	const table = document.createElement("table");
@@ -403,9 +403,8 @@ function renderLinesDrivingTrend(data) {
 	table.innerHTML = `<thead><tr style="color:${TEXT_SECONDARY};font-size:0.72rem;text-transform:uppercase;letter-spacing:0.06em;"><th style="text-align:left;padding:0 0.6rem 0.35rem 0;">Move</th><th style="text-align:right;padding:0 0.6rem 0.35rem;">Share</th><th style="text-align:right;padding:0 0.6rem 0.35rem;">Win Rate</th><th style="text-align:right;padding:0 0.6rem 0.35rem;">Win rate shift (12m)</th></tr></thead><tbody></tbody>`;
 	const tbody = table.querySelector("tbody");
 	for (const r of lines.slice(0, 3)) {
-		const reliable = Number(r.games) >= MIN_LINE_GAMES && Number(r.share_of_games) >= MIN_LINE_SHARE;
-		const shiftText = reliable ? fmtPp(r.delta_wr_12m) : "—";
-		const shiftColor = !reliable || r.delta_wr_12m == null ? TEXT_SECONDARY : r.delta_wr_12m >= 0 ? "#7BE495" : "#F28DA6";
+		const shiftText = fmtPp(r.delta_wr_12m);
+		const shiftColor = r.delta_wr_12m == null ? TEXT_SECONDARY : r.delta_wr_12m >= 0 ? "#7BE495" : "#F28DA6";
 		const tr = document.createElement("tr");
 		const moveCell = document.createElement("td");
 		moveCell.style.cssText = "padding:0.45rem 0.6rem 0.45rem 0;";
@@ -416,6 +415,7 @@ function renderLinesDrivingTrend(data) {
 		tbody.appendChild(tr);
 	}
 	box.appendChild(table);
+	box.appendChild(setStyle(safeText("p", "The shift compares with the same month a year earlier. It is left out when either month has fewer than 100 games with the move."), `margin:0.6rem 0 0;font-size:0.78rem;color:${TEXT_SECONDARY};`));
 }
 
 function buildTierLegendTable() {
@@ -451,10 +451,7 @@ function renderMissingState(chartEl) {
 	const wrapper = document.createElement("div");
 	wrapper.style.cssText = `margin-top:2rem;padding:1.5rem 2rem;border:1px solid ${GRID_COLOR};border-radius:8px;`;
 	wrapper.appendChild(setStyle(safeText("p", "No game data available for this opening."), `margin:0 0 0.75rem;font-size:1rem;font-weight:600;color:${TEXT_PRIMARY};`));
-	const explain = document.createElement("p");
-	explain.style.cssText = `margin:0 0 1rem;font-size:0.875rem;color:${TEXT_SECONDARY};`;
-	explain.append(document.createTextNode("This opening is classified as "), setStyle(safeText("strong", "Tier 3"), `color:${TEXT_PRIMARY};`), document.createTextNode(" — it exists in the ECO catalog but doesn't meet the minimum volume threshold for analysis."));
-	wrapper.append(explain, buildTierLegendTable(), setStyle(safeText("p", "Data will appear here automatically once this opening meets the volume threshold."), `margin:1rem 0 0;font-size:0.8rem;color:${TEXT_SECONDARY};opacity:0.7;`));
+	wrapper.append(setStyle(safeText("p", "OpenCast does not collect games for every opening in the ECO catalog, so nothing can be said about the results of this one."), `margin:0 0 1rem;font-size:0.875rem;color:${TEXT_SECONDARY};`), buildTierLegendTable());
 	chartEl.appendChild(wrapper);
 }
 
@@ -521,7 +518,7 @@ function renderOpening(eco, opening, openingLines) {
 	const narrativeBox = document.getElementById("opening-narrative");
 	const narrative = opening.narrative || FALLBACK_NARRATIVE;
 	// A cached page can meet data from another release, where delta may mean something else.
-	const isCurrent = opening.schema_version === SCHEMA_VERSION;
+	const isCurrent = isCompatible(opening);
 	if (!isCurrent || !narrative || narrative === FALLBACK_NARRATIVE || !String(narrative).trim()) {
 		narrativeBox.style.display = "none";
 	} else {

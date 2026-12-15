@@ -30,6 +30,10 @@ jobs:
       - name: Install Python dependencies
         run: uv pip install --system -r requirements.txt
 
+      # move_stats.csv is not committed. It is rebuilt from data/raw/ in about a second.
+      - name: Rebuild the move table
+        run: python -m src.move_stats
+
       - name: Build modular dashboard
         # findings/findings.json is read by run_visualizer() if it exists;
         # if it has not been generated yet the dashboard still renders (graceful degradation).

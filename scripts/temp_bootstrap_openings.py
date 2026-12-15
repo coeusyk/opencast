@@ -255,8 +255,8 @@ def ensure_fetcher_built() -> None:
         reason = "binary missing"
     else:
         bin_mtime = FETCHER_BIN.stat().st_mtime
-        # Rebuild when main source is newer than binary.
-        if FETCHER_SRC.exists() and FETCHER_SRC.stat().st_mtime > bin_mtime:
+        # Rebuild when any source file is newer than the binary.
+        if any(src.stat().st_mtime > bin_mtime for src in FETCHER_SRC.parent.glob("*.rs")):
             rebuild = True
             reason = "source newer than binary"
 

@@ -37,12 +37,12 @@ See [findings/findings.md](findings/findings.md) and [findings/findings.json](fi
 ## How It Works
 
 1. **Catalog & Selection** - `scripts/build_catalog.py` maintains the full ECO catalog (`data/openings_catalog.csv`). `src/select_openings.py` and `scripts/compute_selection_flags.py` classify openings into Tier 1/2/3 from coverage and activity thresholds.
-2. **Fetch (Rust)** - `fetcher` queries `explorer.lichess.ovh` month-by-month and stores one consolidated JSON per ECO at `data/raw/{group}/{ECO}.json` (e.g. `data/raw/A/A00.json`) with `months` and `_meta.skipped_months`.
+2. **Fetch (Rust)** - `fetcher` queries `explorer.lichess.ovh` month-by-month and stores one consolidated JSON per ECO at `data/raw/{group}/{ECO}.json` (e.g. `data/raw/A/A00.json`) with `months` and `_meta` (`collected` records when and with which filters each month was collected, `skipped_months` records months without data). Failed requests are retried, months can be refreshed with `--refresh-before`, and the fetcher never deletes a raw file.
 3. **Bootstrap Expansion** - `scripts/temp_bootstrap_openings.py` activates selected ECO batches, fetches missing months ECO-by-ECO, applies early-stop/coverage pruning, and persists fetch completion tracking (`bootstrap_fetch_complete`, `bootstrap_fetched_until`, `bootstrap_fetch_status`) in the catalog.
-4. **Freshness Guard (main.py)** - `main.py` detects missing complete months from `config.json::fetch_start` through the latest complete month, and can auto-fetch when `AUTO_FETCH_MISSING_DATA=true`. In non-interactive runs (CI), fetch is disabled unless explicitly enabled.
-5. **Ingest** - `src/ingest.py` normalizes consolidated raw files into `data/processed/openings_ts.csv`.
+4. **Freshness Guard (main.py)** - A normal run asks Lichess again for the last 3 closed months (`src/month_window.py::refresh_range`), with `--refresh-before` set to today (UTC), because a month is collected about 10, 40 and 70 days after it ended and early answers are partial. Running the command again on the same day continues where it stopped. Only months in `months` count as stored; a skip note never does. Older months are never fetched automatically: `main.py` names those that are missing or not accepted for analysis and prints the repair command (`cd fetcher`, then `cargo run --release -- --from X --to Y --refresh-before <today>`), which takes one request per tracked opening and month. Fetching happens when `AUTO_FETCH_MISSING_DATA=true` or after a prompt in an interactive run, and never in a non-interactive run without the switch. If the fetcher exits with 1, 2 or 3 (some months failed, token or argument problem, stopped early), `main.py` prints what that means, keeps what is stored and does not run the later stages.
+5. **Check & Ingest** - `src/data_quality.py` gives every month a status (`data/processed/month_quality.csv`), and only accepted months are analysed. The rules are in [ARCHITECTURE.md](ARCHITECTURE.md), "Data-quality contract". `src/ingest.py` normalizes consolidated raw files into `data/processed/openings_ts.csv`.
 6. **Analyze** - `src/timeseries.py` fits ARIMA (Tier 1) and Holt-Winters (Tier 2), then writes forecasts to `data/output/forecasts.csv`. `src/engine_delta.py` computes engine-human deltas in `data/output/engine_delta.csv` and skips malformed SAN move tokens instead of aborting the whole stage.
-7. **Report & Visualize** - `src/report.py` writes `findings/findings.md` and `findings/findings.json` (Gemini-assisted with template fallback). `src/visualizer.py` generates the static dashboard site in `data/output/dashboard/`, including tier tags on opening detail pages.
+7. **Report & Visualize** - `src/report.py` writes `findings/findings.md` and `findings/findings.json`. `src/visualizer.py` generates the static dashboard site in `data/output/dashboard/`. The analysis text on the opening pages comes from `src/explanations.py`. All texts are built from the data by fixed rules, without a language model or key.
 
 ---
 
@@ -60,12 +60,6 @@ cp -n .env.example .env
 
 # Lichess API token (free at https://lichess.org/account/oauth/token)
 export LICHESS_TOKEN=<your_token>
-
-# Gemini API key (optional, for Gemini-generated findings)
-export GEMINI_API_KEY=<your_gemini_api_key>
-
-# Groq API key (optional, for fast LLM inference)
-export GROQ_API_KEY=<your_groq_api_key>
 
 # Build the Rust fetcher
 cd fetcher && cargo build --release && cd ..
@@ -87,11 +81,7 @@ AUTO_FETCH_MISSING_DATA=false python main.py
 python scripts/temp_bootstrap_openings.py --apply --eco-offset 240
 ```
 
-> **Stockfish 16** must be installed separately: `sudo apt install stockfish`
-
-> **Gemini API key** (optional): `GEMINI_API_KEY` in `.env` powers AI-generated findings. `report.py` falls back to templated text if the key is absent.
-
-> **Groq API key** (optional): `GROQ_API_KEY` in `.env` enables fast LLM inference as an alternative backend.
+> **Stockfish 16** must be installed separately. On Ubuntu 24.04: `sudo apt install stockfish=16-1build1`. Elsewhere set `STOCKFISH_PATH` to a Stockfish 16 binary. The engine stage stops with any other version, because its scores would not be comparable.
 
 ---
 
@@ -134,7 +124,7 @@ flowchart TB
   direction TB
     LICHESS["Lichess Explorer API"]
     RUST["fetcher v0.2.x"]
-    EARLY["early-stop on below-min ratio"]
+    EARLY["retry and stop rules"]
     RAW["data/raw/{group}/{ECO}.json\nmonths + skipped metadata"]
   end
  subgraph INGEST["3. Ingest"]
@@ -207,10 +197,8 @@ flowchart TB
 
 - **Rust** ≥ 1.75 (stable) — for the Lichess fetcher  
 - **Python** ≥ 3.11 — for analytics pipeline  
-- **Stockfish 16** — `sudo apt install stockfish` (or set `STOCKFISH_PATH`)  
+- **Stockfish 16** — `sudo apt install stockfish=16-1build1` on Ubuntu 24.04 (or set `STOCKFISH_PATH`)  
 - **Lichess OAuth token** — free at https://lichess.org/account/oauth/token  
-- **Gemini API key** (optional) — set `GEMINI_API_KEY` in `.env` (for AI-generated findings)
-- **Groq API key** (optional) — set `GROQ_API_KEY` in `.env` (for fast LLM inference)
 
 ---
 
@@ -219,11 +207,13 @@ flowchart TB
 ```
 fetcher/              ← Rust binary (Lichess Explorer → JSON)
 src/
+  data_quality.py     ← which months may be analysed → month_quality.csv
   ingest.py           ← consolidated raw JSON → openings_ts.csv
   select_openings.py  ← per-ECO tier classification → openings_catalog.csv
   timeseries.py       ← ARIMA (Tier 1) + Holt-Winters (Tier 2) forecasting
   expected_score.py   ← human expected score, engine reference score, schema version
   engine_delta.py     ← human expected score minus engine reference score
+  explanations.py     ← analysis text of an opening, from its record
   report.py           ← findings/findings.md + findings/findings.json
   visualizer.py       ← multi-page static site generator
   assets/
@@ -237,7 +227,8 @@ scripts/
   migrate_raw.py            ← legacy raw format migration helper
 data/
   raw/                ← grouped ECO JSON files at raw/{A-E}/{ECO}.json (gitignored)
-  processed/          ← openings_ts.csv
+  processed/          ← openings_ts.csv, month_quality.csv
+  reference/          ← all rated Lichess games per month, for the quality checks
   openings_catalog.csv ← ECO tier flags (is_tracked_core, model_tier, …)
   opening_lines.json  ← curated canonical lines per ECO for interactive board playback
   selection_flags.csv ← per-ECO coverage/tier diagnostics
@@ -255,7 +246,6 @@ data/
 findings/
   findings.md         ← narrative findings report
   findings.json       ← structured findings payload
-  narratives.json     ← per-opening generated narrative cache
 openings.json         ← seed opening definitions (legacy bootstrap input)
 main.py               ← pipeline orchestrator
 ```
@@ -264,5 +254,6 @@ main.py               ← pipeline orchestrator
 
 ## CI / Automation Notes
 
-- `.github/workflows/update.yml` fetches missing months incrementally, then runs a full recomputation by clearing generated artifacts and executing `AUTO_FETCH_MISSING_DATA=false python main.py`.
-- Processing commits include refreshed `data/processed/openings_ts.csv`, `data/output/*.csv`, dashboard pages, and `findings/` artifacts.
+- `.github/workflows/update.yml` is started by hand only (`workflow_dispatch`). There is no schedule at present: the workflow is disabled, and a schedule would start as soon as it is enabled for a supervised manual run. Optional inputs are `from`, `to`, `refresh_before` (empty means the last 3 closed months and today) and `max_requests` (default 900). It builds the fetcher, fetches, clears generated artifacts, runs `AUTO_FETCH_MISSING_DATA=false python main.py`, and pushes the result to a new branch `data/update-<UTC date>-<run id>-<attempt>`. It never pushes to `main` or `develop`, opens no pull request and starts no other workflow. If the fetch fails or stops early, or the pipeline fails, the raw data fetched so far is still pushed to the data branch and the job ends as failed; a later run dispatched on that branch, with the inputs named in the job summary, continues.
+- Publication: a person opens a pull request from the data branch to `develop`, reviews the month quality, releases to `main`, and dispatches `deploy.yml` by hand. The report is produced by the report stage of `main.py`; there is no separate report workflow.
+- The data branch commit holds `data/` and `findings/`: refreshed `data/processed/openings_ts.csv`, `data/output/*.csv`, dashboard pages, and `findings/` artifacts. The `LICHESS_TOKEN` secret is only visible to the fetch step.

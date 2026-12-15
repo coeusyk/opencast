@@ -2,7 +2,7 @@ openapi: "3.1.0"
 
 info:
   title: OpenCast Dashboard Data Contract
-  version: "2.0.0"
+  version: "2.1.0"
   description: >
     OpenCast is a static site with no HTTP server. This document defines the
     exact shapes of every JSON object the Python pipeline serialises and the
@@ -22,6 +22,11 @@ info:
     human_expected_score minus engine_reference_score, both from White's side.
     `p_engine` was replaced by `engine_reference_score`. `human_win_rate` is
     now pooled over games. Records without `schema_version` are 1.x.
+
+    Version 2.1.0 (additive): `latest_observed_month`, `data_completeness` and
+    `trend_since`.
+    From this version on `actuals` and everything calculated from them hold
+    accepted months only. See ARCHITECTURE.md, "Data-quality contract".
 
 components:
   schemas:
@@ -53,8 +58,10 @@ components:
       properties:
         schema_version:
           type: string
-          const: "2.0.0"
-          description: Version of this contract. Absent in 1.x records.
+          const: "2.1.0"
+          description: >
+            Version of this contract. Absent in 1.x records. Minor versions only
+            add fields, so the page accepts every 2.x record.
         name:
           type: string
           description: Human-readable opening name from openings_catalog.csv.
@@ -80,13 +87,23 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ActualPoint'
-          description: Monthly observed win-rate data points, sorted ascending.
+          description: >
+            Monthly observed win rates of accepted months, sorted ascending. Months
+            that are not accepted or have too few games are absent, not filled.
         latest_tracked_month:
           type: [string, "null"]
+          description: Newest accepted month of this opening (YYYY-MM), from actuals.
+        latest_observed_month:
+          type: [string, "null"]
           description: >
-            Most recent month with observed win-rate data (YYYY-MM), from actuals.
-            Observed does not mean complete: a recent month can hold only part of
-            its games, and completeness is not verified.
+            Newest month with stored games for this opening (YYYY-MM), whether or
+            not it is used. Null when there is none.
+        data_completeness:
+          type: [string, "null"]
+          enum: [accepted, suspected_partial, unverified, null]
+          description: >
+            Status of latest_observed_month in the whole dataset. Anything but
+            accepted means that this month is left out of every calculation.
         forecast:
           type: array
           items:
@@ -163,7 +180,7 @@ components:
         trend_slope_per_month:
           type: number
           format: float
-          description: Slope of the win-rate trend in percentage-points per month.
+          description: Slope of the win-rate trend per calendar month, as a fraction (0.001 is 0.1 pp).
         trend_r_squared:
           type: number
           format: float
@@ -174,6 +191,12 @@ components:
         trend_streak_months:
           type: integer
           description: Number of consecutive months the current trend direction has held.
+        trend_since:
+          type: [string, "null"]
+          description: >
+            First month (YYYY-MM) of the window the trend is fitted to: the last
+            structural break, otherwise the last 12 calendar months. Null when
+            the window has fewer than 3 months.
 
         # Forecast quality (cleared to null for Tier-3)
         forecast_quality:
@@ -188,7 +211,9 @@ components:
 
         narrative:
           type: string
-          description: LLM-generated or templated analysis paragraph for this opening.
+          description: >
+            Analysis text, built from this record by the fixed rules in
+            src/explanations.py. Every number in it is a field of the record.
 
         lines_driving_trend:
           type: array
@@ -288,11 +313,16 @@ components:
         delta_share_12m:
           type: [number, "null"]
           format: float
-          description: 12-month change in share_of_games (positive = growing popularity).
+          description: >
+            Change in share_of_games against the same month a year earlier
+            (positive = growing popularity). Null when that month is not stored
+            or the move was not listed in it.
         delta_wr_12m:
           type: [number, "null"]
           format: float
-          description: 12-month change in white_win_rate.
+          description: >
+            Change in white_win_rate against the same month a year earlier.
+            Also null when either month has fewer than 100 games with the move.
 
     # ──────────────────────────────────────────────────────────────────────
     # Aggregated per-family summary computed at build time in families.py.

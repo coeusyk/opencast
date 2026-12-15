@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date
-from typing import TYPE_CHECKING
+from datetime import date, datetime, timezone
 
-if TYPE_CHECKING:
-    import pandas as pd
+import numpy as np
+import pandas as pd
 
 _HERE = os.path.dirname(__file__)
 _CONFIG_PATH = os.path.join(_HERE, "..", "config.json")
@@ -44,6 +43,23 @@ def _shift_month(year: int, month: int, offset: int) -> tuple[int, int]:
     return total // 12, total % 12 + 1
 
 
+# A month is collected about 10, 40 and 70 days after it ended, so a normal run asks again for the last 3 closed months.
+REFRESH_MONTHS = 3
+
+
+def refresh_range(today: date | None = None) -> tuple[str, str]:
+    """First and last month a normal run asks for: the last REFRESH_MONTHS closed months.
+
+    "Closed" is judged in UTC, like the fetcher, which refuses a month that is still open.
+    Never earlier than effective_fetch_start().
+    """
+    today = today or datetime.now(timezone.utc).date()
+    ly, lm = _shift_month(today.year, today.month, -1)
+    fy, fm = _shift_month(ly, lm, -(REFRESH_MONTHS - 1))
+    last = f"{ly:04d}-{lm:02d}"
+    return max(f"{fy:04d}-{fm:02d}", effective_fetch_start(latest_month=last)), last
+
+
 def earliest_tracked_month(latest_month: str, *, window: int | None = None) -> str:
     """First YYYY-MM in an inclusive rolling window ending at latest_month."""
     n = window if window is not None else max_tracked_months()
@@ -67,9 +83,23 @@ def latest_month_str(months) -> str | None:
     return cleaned[-1] if cleaned else None
 
 
-def latest_observed_month(observed: "pd.DataFrame") -> str | None:
-    """Newest YYYY-MM with games in openings_ts.csv. Says nothing about completeness."""
-    return latest_month_str(observed.loc[observed["total"] > 0, "month"])
+def month_index(months) -> "np.ndarray":
+    """Calendar position of each month, so that left-out months keep their distance."""
+    text = [str(m)[:7] for m in months]
+    return np.array([int(m[:4]) * 12 + int(m[5:7]) for m in text], dtype=int)
+
+
+def has_gaps(months) -> bool:
+    """True if sorted *months* are not consecutive."""
+    return bool((np.diff(month_index(months)) != 1).any())
+
+
+def monthly(months, values) -> "pd.Series":
+    """Values on a complete monthly index (YYYY-MM). Left-out months are NaN."""
+    series = pd.Series(list(values), index=pd.PeriodIndex([str(m)[:7] for m in months], freq="M"), dtype=float).sort_index()
+    out = series.reindex(pd.period_range(series.index.min(), series.index.max(), freq="M"))
+    out.index = out.index.astype(str)
+    return out
 
 
 def filter_dataframe_to_tracked_window(

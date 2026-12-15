@@ -65,6 +65,38 @@ def test_engine_box_shows_a_current_record(open_page):
     assert page.locator("#opening-narrative").is_visible()
 
 
+def test_analysis_text_of_the_record_is_shown_as_plain_text(open_page):
+    page = open_page({**RECORD, "narrative": "White scored 51.0% <b>here</b>."})
+    assert page.locator("#opening-narrative p").inner_text() == "White scored 51.0% <b>here</b>."
+
+
+def test_opening_without_data_says_so_and_promises_nothing(open_page):
+    text = open_page({**RECORD, "actuals": [], "data_status": "missing", "model_tier": 3}).locator("body").inner_text()
+    assert "No game data available for this opening." in text
+    assert "nothing can be said about the results of this one" in text
+    assert "automatically" not in text
+
+
+def test_a_later_minor_version_is_still_shown(open_page):
+    assert open_page({**RECORD, "schema_version": "2.9.0"}).locator("#engine-box").is_visible()
+
+
+def test_move_table_says_which_month_is_left_out(open_page):
+    line = {"month": "2026-03-01", "uci": "g1f3", "san": "Nf3", "share_of_games": 0.4, "white_win_rate": 0.5,
+            "delta_wr_12m": 0.01}
+    seen = {"latest_tracked_month": "2026-03", "latest_observed_month": "2026-05", "data_completeness": "suspected_partial"}
+    text = open_page({**RECORD, "lines_driving_trend": [line], **seen}).locator("#lines-box").inner_text()
+    assert "Move lines are from 2026-03." in text
+    assert "Newer games exist up to 2026-05, but that month is suspected partial and left out." in text
+
+
+def test_move_shifts_of_the_first_schema_version_are_not_shown(open_page):
+    # They compared wrong months and moves with a handful of games.
+    line = {"month": "2026-05", "san": "Nf3", "share_of_games": 0.4, "white_win_rate": 0.5, "delta_wr_12m": -0.8}
+    assert open_page({**RECORD, "lines_driving_trend": [line]}).locator("#lines-box").is_visible()
+    assert not open_page({**RECORD, "lines_driving_trend": [line], "schema_version": "1.0.0"}).locator("#lines-box").is_visible()
+
+
 @pytest.mark.parametrize("change", [
     {"engine_reference_score": None}, {"human_games": None}, {"delta": "n/a"},
     {"schema_version": None}, {"schema_version": "1.0.0"}, {"schema_version": "3.0.0"},
