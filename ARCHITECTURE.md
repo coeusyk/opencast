@@ -34,13 +34,13 @@ openings_catalog.csv  (498 ECO codes, tier flags)
         │
         ▼
   [Rust Fetcher  fetcher v0.2.x]
-    queries explorer.lichess.ovh month-by-month
-    early-stop: if below-min-game ratio exceeds --max-skipped-ratio
-    on early-stop: deletes partial raw + tmp files immediately
+    queries explorer.lichess.ovh month-by-month, retries transient errors
+    stops the run on 401/403, on a 429 that persists, or after 5 failed months in a row
+    never deletes a raw file
         │
         ▼
   data/raw/{ECO}.json          ← one consolidated file per ECO
-    { "months": [...], "_meta": { "skipped_months": [...] } }
+    { "months": {...}, "_meta": { "collected": {...}, "skipped_months": {...} } }
         │
         ▼
   [src/ingest.py]  ── normalized DataFrame ──────────────▶  data/processed/openings_ts.csv
@@ -85,8 +85,8 @@ opencast/
 │
 ├── fetcher/                   ← Rust binary (v0.2.x)
 │   ├── src/
-│   │   ├── main.rs            ← CLI entry: ECO/month loop, early-stop logic
-│   │   ├── client.rs          ← reqwest HTTP logic, MonthFetchOutcome enum
+│   │   ├── main.rs            ← CLI entry: ECO/month loop, run summary
+│   │   ├── client.rs          ← one month: request, retry, validate, store
 │   │   └── models.rs          ← serde structs for API response
 │   └── Cargo.toml             ← version 0.2.0
 │
@@ -98,7 +98,7 @@ opencast/
 │
 ├── data/
 │   ├── raw/                   ← one consolidated JSON per ECO (gitignored)
-│   │                             { months: [...], _meta: { skipped_months: [...] } }
+│   │                             { months: {...}, _meta: { collected: {...}, skipped_months: {...} } }
 │   ├── processed/
 │   │   └── openings_ts.csv    ← (month, eco, opening_name, rating, white, draws, black, total)
 │   ├── openings_catalog.csv   ← 498 ECO codes, tier flags, bootstrap tracking fields
@@ -166,21 +166,21 @@ for each configured opening and persist a consolidated raw JSON per ECO.
 
 **Interface:**
 ```
-CLI    : --eco <ECO> --from 2023-01 --to 2026-04 --rating 2000 --speed blitz
-           --max-skipped-ratio 0.4
-OUTPUT : writes/updates data/raw/{ECO}.json
-         { "months": [ { "month": "YYYY-MM", ... } ], "_meta": { "skipped_months": [...] } }
-EARLY-STOP: if below-min months / total months exceeds --max-skipped-ratio,
-            deletes partial raw file and exits immediately
+CLI    : --from 2023-01 --to 2026-04 --rating 2000 --speed blitz --min-games 0
+           --refresh-before YYYY-MM-DD --max-requests 0
+           --base-url https://explorer.lichess.ovh/lichess --data-dir ../data/raw
+           --request-log <PATH>
+ENV    : LICHESS_TOKEN, OPENCAST_ECO_LIMIT, OPENCAST_ECO_ONLY
+OUTPUT : writes/updates data/raw/{group}/{ECO}.json (format below and in SCHEMAS.md)
+EXIT   : 0 all done, 1 finished with failed months, 2 token or argument problem,
+         3 stopped early (rate limit, request limit, 5 failed months in a row)
 ```
 
-**MonthFetchOutcome enum:**
-| Variant | Meaning |
-|---|---|
-| `Fetched` | Month written to consolidated file |
-| `BelowMin` | Games below min threshold — counted toward skip ratio |
-| `Skipped` | Month already present in file — not refetched |
-| `Error` | HTTP or parse failure |
+`--to` must be before the current UTC month, because an open month is always partial. Without `--refresh-before`, a stored month is never asked for again. With it, stored months whose last successful check is older than that date (00:00 UTC) or unknown are asked for again, so a month fetched too early can be repaired. Running the same command again continues where the last run stopped. `--max-requests` is a hard limit on HTTP requests of one run, retries included. `--request-log` writes one JSON line per request (`at, eco, month, attempt, status, games, outcome, elapsed_ms`) and never the token or a header.
+
+**Requests:** one at a time with a 1 second pause, 10 second connect timeout and 30 second total timeout. Transient errors (429, 5xx, timeouts, connection errors, and a 200 whose body is cut off, is not JSON, lacks whole counts for `white`, `draws` and `black`, or has `moves` adding up to more than the total) are retried up to 4 times. The wait is 2, 4, 8, 16 seconds, and after a 429 it is `Retry-After` (at least 60 seconds) or 60, 120, 240, 300 seconds. A `Retry-After` above 900 seconds, a 429 after all retries, a 401 or 403 (token missing, expired or invalid), the request limit, and 5 failed months in a row stop the run. Another 4xx fails that month only.
+
+**Storing:** a month is replaced only by a valid answer with at least as many games. A zero-game answer or an error never touches a stored month. A refresh that keeps the stored copy only sets `checked_at` and `checked_games` in `_meta.collected`. Files are written to a temporary file, flushed with `sync_all`, then renamed. A file that cannot be parsed is reported as failed and not written. The fetcher never deletes a raw file.
 
 **Crates:**
 | Crate | Purpose |
@@ -189,8 +189,9 @@ EARLY-STOP: if below-min months / total months exceeds --max-skipped-ratio,
 | `reqwest` | HTTP client |
 | `serde` / `serde_json` | JSON deserialization |
 | `clap` | CLI argument parsing |
+| `chrono` | UTC timestamps, `Retry-After` dates, `--refresh-before` |
 
-**Rate limiting:** 1-second sleep between requests. User-Agent derives from `CARGO_PKG_VERSION`.
+**Tests:** `cargo test --manifest-path fetcher/Cargo.toml` runs against a local server on 127.0.0.1 and never contacts Lichess.
 
 ---
 
@@ -221,7 +222,7 @@ CLI : --apply --eco-offset N --limit M --dry-run
 
 **Interface:**
 ```
-INPUT  : data/raw/{ECO}.json  (months array + _meta.skipped_months)
+INPUT  : data/raw/{group}/{ECO}.json  (months + _meta)
 OUTPUT : data/processed/openings_ts.csv
 ```
 

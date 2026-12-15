@@ -30,6 +30,10 @@ jobs:
           sudo apt-get install -y stockfish
           python -m playwright install --with-deps chromium
 
+      # The fetcher tests use a local server only and never contact Lichess.
+      - name: Run Rust fetcher tests
+        run: cargo test --manifest-path fetcher/Cargo.toml
+
       # -rs lists skipped tests, so a missing browser or engine is visible in the log.
       - name: Run tests
         run: python -m pytest -rs

@@ -37,7 +37,7 @@ See [findings/findings.md](findings/findings.md) and [findings/findings.json](fi
 ## How It Works
 
 1. **Catalog & Selection** - `scripts/build_catalog.py` maintains the full ECO catalog (`data/openings_catalog.csv`). `src/select_openings.py` and `scripts/compute_selection_flags.py` classify openings into Tier 1/2/3 from coverage and activity thresholds.
-2. **Fetch (Rust)** - `fetcher` queries `explorer.lichess.ovh` month-by-month and stores one consolidated JSON per ECO at `data/raw/{group}/{ECO}.json` (e.g. `data/raw/A/A00.json`) with `months` and `_meta.skipped_months`.
+2. **Fetch (Rust)** - `fetcher` queries `explorer.lichess.ovh` month-by-month and stores one consolidated JSON per ECO at `data/raw/{group}/{ECO}.json` (e.g. `data/raw/A/A00.json`) with `months` and `_meta` (`collected` records when and with which filters each month was collected, `skipped_months` records months without data). Failed requests are retried, months can be refreshed with `--refresh-before`, and the fetcher never deletes a raw file.
 3. **Bootstrap Expansion** - `scripts/temp_bootstrap_openings.py` activates selected ECO batches, fetches missing months ECO-by-ECO, applies early-stop/coverage pruning, and persists fetch completion tracking (`bootstrap_fetch_complete`, `bootstrap_fetched_until`, `bootstrap_fetch_status`) in the catalog.
 4. **Freshness Guard (main.py)** - `main.py` detects missing complete months from `config.json::fetch_start` through the latest complete month, and can auto-fetch when `AUTO_FETCH_MISSING_DATA=true`. In non-interactive runs (CI), fetch is disabled unless explicitly enabled.
 5. **Ingest** - `src/ingest.py` normalizes consolidated raw files into `data/processed/openings_ts.csv`.
@@ -134,7 +134,7 @@ flowchart TB
   direction TB
     LICHESS["Lichess Explorer API"]
     RUST["fetcher v0.2.x"]
-    EARLY["early-stop on below-min ratio"]
+    EARLY["retry and stop rules"]
     RAW["data/raw/{group}/{ECO}.json\nmonths + skipped metadata"]
   end
  subgraph INGEST["3. Ingest"]
