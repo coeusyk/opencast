@@ -5,8 +5,9 @@ from pathlib import Path
 
 import pandas as pd
 
+from ..data_quality import month_status, recency
 from ..expected_score import read_engine_delta
-from ..month_window import filter_dataframe_to_tracked_window, latest_observed_month
+from ..month_window import filter_dataframe_to_tracked_window
 from .data_access import (
     ASSETS_DIR,
     CATALOG_CSV,
@@ -42,11 +43,11 @@ def run_visualizer() -> None:
         long_tail_df = pd.read_csv(LONG_TAIL_CSV) if os.path.exists(LONG_TAIL_CSV) else pd.DataFrame()
     except Exception:
         long_tail_df = pd.DataFrame()
-    try:
-        move_stats_df = pd.read_csv(MOVE_STATS_CSV) if os.path.exists(MOVE_STATS_CSV) else pd.DataFrame()
-        move_stats_df = filter_dataframe_to_tracked_window(move_stats_df, "month")
-    except Exception:
-        move_stats_df = pd.DataFrame()
+    # The table is not committed. Without this check a fresh checkout publishes empty move sections.
+    move_stats_df = pd.read_csv(MOVE_STATS_CSV) if os.path.exists(MOVE_STATS_CSV) else pd.DataFrame()
+    if move_stats_df.empty:
+        raise RuntimeError("move_stats.csv is missing or empty. Rebuild it with: python -m src.move_stats")
+    move_stats_df = filter_dataframe_to_tracked_window(move_stats_df, "month")
 
     assets_root = Path(__file__).resolve().parent.parent / "assets"
     for asset_name in (
@@ -88,6 +89,7 @@ def run_visualizer() -> None:
         print(f"Warning: opening lines source not found at {opening_lines_src}")
 
     _, trend_signals = _forecast_directions(forecasts)
+    observed, status = pd.read_csv(PROCESSED_CSV), month_status()
     openings_data = _serialize_openings_data(
         forecasts,
         engine_df,
@@ -96,6 +98,7 @@ def run_visualizer() -> None:
         long_tail_df,
         move_stats_df,
         trend_signals=trend_signals,
+        recency={str(eco): recency(rows, status) for eco, rows in observed.groupby("eco")},
     )
 
     overview_html = render_overview(
@@ -104,7 +107,7 @@ def run_visualizer() -> None:
         findings,
         trend_signals=trend_signals,
         openings_data=openings_data,
-        latest_observed_month=latest_observed_month(pd.read_csv(PROCESSED_CSV)),
+        recency=recency(observed, status),
     )
     overview_path = os.path.join(OUTPUT_DIR, "index.html")
     Path(overview_path).write_text(overview_html, encoding="utf-8")

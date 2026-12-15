@@ -10,7 +10,7 @@ import pandas as pd
 # Version of the published analytical fields; must equal info.version in
 # opencast-spec.yaml. Version 1 carried no marker and computed `delta` from
 # different quantities, so deltas from the two versions are not comparable.
-SCHEMA_VERSION = "2.0.0"
+SCHEMA_VERSION = "2.1.0"
 
 # Lichess winning-chances curve (lichess-org/lila pull request 11148), fitted on
 # rapid games rated 2300+. A heuristic reference here, not calibrated for the

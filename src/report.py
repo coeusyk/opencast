@@ -10,7 +10,8 @@ from datetime import datetime, timezone
 import pandas as pd
 
 from .expected_score import SCHEMA_VERSION, read_engine_delta
-from .month_window import latest_observed_month
+from .data_quality import recency, recency_text
+from .month_window import month_index
 
 _HERE = os.path.dirname(__file__)
 FORECASTS_CSV = os.path.join(_HERE, "..", "data", "output", "forecasts.csv")
@@ -113,7 +114,8 @@ _DELTA_PROMPT_RULES = (
 
 # ── JSON schema validation ────────────────────────────────────────────────────
 
-_REQUIRED_KEYS = {"schema_version", "generated_at", "latest_observed_month", "data_completeness", "headline", "panels"}
+_REQUIRED_KEYS = {"schema_version", "generated_at", "latest_observed_month", "latest_accepted_month", "data_completeness",
+                  "headline", "panels"}
 _REQUIRED_PANELS = {"forecast", "engine_delta", "heatmap"}
 
 
@@ -226,6 +228,7 @@ def _forecast_directions(
             eco,
             actual_rows["actual"].reset_index(drop=True),
             structural_breaks=breaks,
+            months=actual_rows["month"],
         )
         directions[eco] = signal.direction
         signals[eco] = signal
@@ -240,7 +243,6 @@ def _full_series_ols(
 
     Returns list of (eco, direction, slope, r_squared) sorted by slope descending.
     """
-    import numpy as np
     from scipy import stats as _stats
 
     _SLOPE_THRESHOLD = 0.0003
@@ -249,12 +251,11 @@ def _full_series_ols(
     
     for eco, grp in forecasts.groupby("eco"):
         grp = grp.sort_values("month")
-        actuals = grp[~grp["is_forecast"]]["actual"].dropna().values.astype(float)
-        if len(actuals) < 6:
+        rows = grp[~grp["is_forecast"]].dropna(subset=["actual"])
+        if len(rows) < 6:
             continue
 
-        x = np.arange(len(actuals), dtype=float)
-        reg_result = _stats.linregress(x, actuals)  # type: ignore
+        reg_result = _stats.linregress(month_index(rows["month"]), rows["actual"].astype(float))  # type: ignore
         slope = float(reg_result[0])  # type: ignore
         r_value = float(reg_result[2])  # type: ignore
         r_sq = r_value ** 2
@@ -330,17 +331,14 @@ def run_report() -> None:
 
     directions, signals = _forecast_directions(forecasts)
 
-    # The newest month with observations. Nothing checks that its games are all
-    # there, so completeness is always reported separately.
-    latest_month = latest_observed_month(pd.read_csv(PROCESSED_CSV)) or "unknown"
+    data_recency = recency(pd.read_csv(PROCESSED_CSV))
     # An opening can end earlier, so each trend is dated by its own series.
     trend_ends = forecasts[~forecasts["is_forecast"]].groupby("eco")["month"].max().str[:7]
     now = datetime.now(timezone.utc)
     provenance = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": now.strftime("%Y-%m-%d"),
-        "latest_observed_month": latest_month,
-        "data_completeness": "unverified",
+        **data_recency,
     }
 
     # ── Summary statistics ───────────────────────────────────────────────────
@@ -366,7 +364,7 @@ def run_report() -> None:
     # ── Per-opening findings ─────────────────────────────────────────────────
     findings: list[str] = []
     for _, row in delta_df.sort_values("delta", ascending=False).iterrows():
-        text = _template_finding(row, directions.get(row["eco"], "stable"), trend_ends.get(row["eco"], latest_month))
+        text = _template_finding(row, directions.get(row["eco"], "stable"), trend_ends.get(row["eco"], "an unknown month"))
         findings.append(f"### {row['eco']}: {row['opening_name']}\n\n{text}")
 
     # ── Build FINDINGS.md content ────────────────────────────────────────────
@@ -375,7 +373,7 @@ def run_report() -> None:
         f"",
         f"*Generated: {now.strftime('%Y-%m-%d %H:%M UTC')}*",
         f"",
-        f"*Latest observed month: {latest_month} (completeness not verified)*",
+        f"*{recency_text(data_recency)}*",
         f"",
         f"---",
         f"",

@@ -4,7 +4,7 @@ import json
 import pandas as pd
 import pytest
 
-from src import report
+from src import data_quality, report
 from src.expected_score import SCHEMA_VERSION
 
 
@@ -43,6 +43,9 @@ def run(tmp_path, monkeypatch):
         {"eco": "A00", "month": "2026-05", "total": 900}, {"eco": "D00", "month": "2026-06", "total": 450},
         {"eco": "A00", "month": "2026-07", "total": 0},
     ]).to_csv(tmp_path / "ts.csv", index=False)
+    pd.DataFrame({"month": ["2026-05", "2026-06"], "status": ["accepted", "suspected_partial"]}).to_csv(
+        tmp_path / "month_quality.csv", index=False)
+    monkeypatch.setattr(data_quality, "QUALITY_CSV", tmp_path / "month_quality.csv")
     (tmp_path / "narratives.json").write_text(
         json.dumps({"per_opening": {"A00": "Old claim.", "B00": "Old claim."}}), encoding="utf-8")
 
@@ -70,10 +73,12 @@ def test_findings_report_the_latest_month_with_observed_games_and_its_status(run
     markdown, findings, _ = run()
     findings = json.loads(findings)
     assert findings["latest_observed_month"] == "2026-06"
-    assert findings["data_completeness"] == "unverified"
+    assert findings["latest_accepted_month"] == "2026-05"
+    assert findings["data_completeness"] == "suspected_partial"
     assert findings["schema_version"] == SCHEMA_VERSION
     assert "month" not in findings
-    assert "Latest observed month: 2026-06 (completeness not verified)" in markdown
+    assert ("Analysis uses accepted months up to 2026-05. The latest observed month, 2026-06, is suspected partial "
+            "and left out.") in markdown
 
 
 def test_findings_keep_observed_and_reference_scores_apart(run):

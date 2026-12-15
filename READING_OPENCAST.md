@@ -45,7 +45,9 @@ Opening detail pages also surface a forecast confidence badge (`High`, `Medium`,
 
 ## Limitations
 
-- "Latest observed month" is the newest month with any games. It is not a promise that the month is complete: completeness is not checked yet, and April and May 2026 are known to hold far fewer games than usual.
+- "Analysis up to" is the newest month that passed the completeness checks. "Latest observed month" is the newest month with any games, followed by its status. A month marked "suspected partial" or "unverified" is stored but left out of every chart and number. April and May 2026 are such months: they hold about half and a third of the usual games.
+- The checks compare a month with earlier ones. They find large losses, not small ones, and cannot prove that every game is there.
+- A month can be missing inside a series. It stays a gap. Forecasts for such openings are a plain average and are marked with low confidence.
 - The engine reference was fitted on rapid games between players rated 2300 and above. It is probably too steep for 2000-rated blitz.
 - Small sample sizes can move forecasts sharply from month to month.
 - Sparse openings can look stable even when they are mostly data-poor.

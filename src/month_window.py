@@ -5,10 +5,9 @@ from __future__ import annotations
 import json
 import os
 from datetime import date
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    import pandas as pd
+import numpy as np
+import pandas as pd
 
 _HERE = os.path.dirname(__file__)
 _CONFIG_PATH = os.path.join(_HERE, "..", "config.json")
@@ -67,9 +66,23 @@ def latest_month_str(months) -> str | None:
     return cleaned[-1] if cleaned else None
 
 
-def latest_observed_month(observed: "pd.DataFrame") -> str | None:
-    """Newest YYYY-MM with games in openings_ts.csv. Says nothing about completeness."""
-    return latest_month_str(observed.loc[observed["total"] > 0, "month"])
+def month_index(months) -> "np.ndarray":
+    """Calendar position of each month, so that left-out months keep their distance."""
+    text = [str(m)[:7] for m in months]
+    return np.array([int(m[:4]) * 12 + int(m[5:7]) for m in text], dtype=int)
+
+
+def has_gaps(months) -> bool:
+    """True if sorted *months* are not consecutive."""
+    return bool((np.diff(month_index(months)) != 1).any())
+
+
+def monthly(months, values) -> "pd.Series":
+    """Values on a complete monthly index (YYYY-MM). Left-out months are NaN."""
+    series = pd.Series(list(values), index=pd.PeriodIndex([str(m)[:7] for m in months], freq="M"), dtype=float).sort_index()
+    out = series.reindex(pd.period_range(series.index.min(), series.index.max(), freq="M"))
+    out.index = out.index.astype(str)
+    return out
 
 
 def filter_dataframe_to_tracked_window(

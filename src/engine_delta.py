@@ -7,6 +7,7 @@ import chess
 import pandas as pd
 from stockfish import Stockfish
 
+from .data_quality import accepted_only
 from .expected_score import SCHEMA_VERSION, engine_reference_score, human_score_summary
 
 _HERE = os.path.dirname(__file__)
@@ -15,9 +16,16 @@ CATALOG_CSV   = os.path.join(_HERE, "..", "data", "openings_catalog.csv")
 OUTPUT_CSV    = os.path.join(_HERE, "..", "data", "output", "engine_delta.csv")
 OUTPUT_DIR    = os.path.join(_HERE, "..", "data", "output")
 
-STOCKFISH_PATH = shutil.which("stockfish") or "/usr/games/stockfish"
+# The pinned Ubuntu package first, then any other installation.
+_PACKAGED = "/usr/games/stockfish"
+STOCKFISH_PATH = os.environ.get("STOCKFISH_PATH") or (
+    _PACKAGED if os.path.exists(_PACKAGED) else shutil.which("stockfish") or _PACKAGED
+)
+# Results are only comparable with the same version and settings. One thread makes them repeatable.
+STOCKFISH_VERSION = 16
 DEPTH = 20
 HASH_MB = 256
+THREADS = 1
 ENGINE_TOTAL_WARN_S = 300.0  # warn if total evaluation exceeds 5 min
 
 log = logging.getLogger(__name__)
@@ -68,7 +76,7 @@ def run_engine_delta() -> pd.DataFrame:
 
     ts = pd.read_csv(PROCESSED_CSV)
     _require_columns(ts, REQUIRED_TS_COLUMNS, PROCESSED_CSV)
-    human_scores = human_score_summary(ts)
+    human_scores = human_score_summary(accepted_only(ts))
 
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     rows = []
@@ -76,12 +84,18 @@ def run_engine_delta() -> pd.DataFrame:
     sf = Stockfish(
         path=STOCKFISH_PATH,
         depth=DEPTH,
-        parameters={"Hash": HASH_MB, "Threads": 1},
+        parameters={"Hash": HASH_MB, "Threads": THREADS},
         # The wrapper defaults to the side to move, which flips the sign for
         # every opening that ends on Black's turn.
         turn_perspective=False,
     )
-    engine = f"Stockfish {sf.get_stockfish_major_version()}, depth {DEPTH}"
+    version = sf.get_stockfish_major_version()
+    if version != STOCKFISH_VERSION:
+        raise RuntimeError(
+            f"Stockfish {STOCKFISH_VERSION} is required, found {version}. Another version changes every "
+            "evaluation. Set STOCKFISH_PATH to the right binary, or change STOCKFISH_VERSION on purpose."
+        )
+    engine = f"Stockfish {version}, depth {DEPTH}, hash {HASH_MB} MB, {THREADS} thread"
     t_start = time.perf_counter()
     try:
         for opening in openings:

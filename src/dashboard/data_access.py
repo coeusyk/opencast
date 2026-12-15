@@ -5,6 +5,7 @@ import pandas as pd
 
 from ..expected_score import SCHEMA_VERSION
 from ..month_window import filter_dataframe_to_tracked_window, latest_month_str
+from ..move_stats import MIN_LINE_GAMES
 
 _SRC_ROOT = os.path.dirname(os.path.dirname(__file__))
 _REPO_ROOT = os.path.dirname(_SRC_ROOT)
@@ -123,7 +124,7 @@ def _top_lines_for_opening(move_stats_df: pd.DataFrame | None, eco: str, limit: 
     if latest.empty:
         return []
 
-    for col in ("games", "white_win_rate", "share_of_games", "delta_share_12m", "delta_wr_12m"):
+    for col in ("games", "white_win_rate", "share_of_games", "delta_share_12m", "delta_wr_12m", "delta_wr_12m_se"):
         if col not in latest.columns:
             latest[col] = None
 
@@ -132,19 +133,22 @@ def _top_lines_for_opening(move_stats_df: pd.DataFrame | None, eco: str, limit: 
     latest["share_of_games"] = pd.to_numeric(latest["share_of_games"], errors="coerce").fillna(0.0)
     latest["delta_share_12m"] = pd.to_numeric(latest["delta_share_12m"], errors="coerce")
     latest["delta_wr_12m"] = pd.to_numeric(latest["delta_wr_12m"], errors="coerce")
+    latest["delta_wr_12m_se"] = pd.to_numeric(latest["delta_wr_12m_se"], errors="coerce")
 
     cfg = _load_runtime_config()
-    min_games = int(cfg.get("move_line_min_games", 5))
     min_share = float(cfg.get("move_line_min_share", 0.005))
 
-    latest = latest[(latest["games"] >= min_games) & (latest["share_of_games"] >= min_share)].copy()
+    latest = latest[(latest["games"] >= MIN_LINE_GAMES) & (latest["share_of_games"] >= min_share)].copy()
     if latest.empty:
         return []
 
+    # Only the part of a win-rate change beyond its 95% sampling error counts,
+    # otherwise the rarest moves win by chance.
+    beyond_noise = (latest["delta_wr_12m"].abs() - 1.96 * latest["delta_wr_12m_se"]).clip(lower=0)
     latest["trend_score"] = (
         latest["share_of_games"] * 0.65
         + latest["delta_share_12m"].abs().fillna(0.0) * 8.0
-        + latest["delta_wr_12m"].abs().fillna(0.0) * 20.0
+        + beyond_noise.fillna(0.0) * 20.0
     )
 
     top = latest.sort_values(["trend_score", "games"], ascending=[False, False]).head(limit)
@@ -175,6 +179,7 @@ def _serialize_openings_data(
     long_tail_df: pd.DataFrame | None = None,
     move_stats_df: pd.DataFrame | None = None,
     trend_signals: dict | None = None,
+    recency: dict[str, dict] | None = None,
 ) -> dict[str, dict]:
     fallback_narrative = "No analysis available yet."
     # Narratives quote deltas, so text written for another schema version is withheld.
@@ -270,6 +275,7 @@ def _serialize_openings_data(
         if not cat_row.empty and "data_status" in cat_row.columns:
             data_status = str(cat_row["data_status"].iloc[0])
 
+        seen = (recency or {}).get(eco, {})
         sig = (trend_signals or {}).get(eco)
         latest_tracked_month = latest_month_str(row["month"] for row in actuals)
         lines_driving_trend = _top_lines_for_opening(move_stats_df, eco)
@@ -284,6 +290,8 @@ def _serialize_openings_data(
             "data_status": data_status,
             "actuals": actuals,
             "latest_tracked_month": latest_tracked_month,
+            "latest_observed_month": seen.get("latest_observed_month"),
+            "data_completeness": seen.get("data_completeness"),
             "forecast": forecast,
             "structural_breaks": structural_breaks,
             **engine_fields,
