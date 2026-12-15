@@ -364,7 +364,7 @@ def run_report() -> None:
     findings: list[str] = []
     for _, row in delta_df.sort_values("delta", ascending=False).iterrows():
         text = _template_finding(row, directions.get(row["eco"], "stable"), latest_month)
-        findings.append(f"### {row['eco']} — {row['opening_name']}\n\n{text}")
+        findings.append(f"### {row['eco']}: {row['opening_name']}\n\n{text}")
 
     # ── Build FINDINGS.md content ────────────────────────────────────────────
     lines = [

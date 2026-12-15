@@ -10,7 +10,7 @@
 
 ## Evidence behind the decisions
 
-Measured on the 216 Tier-1 openings at depth 20, with Stockfish 16 (reported by the Ubuntu-packaged binary on the development machine) and Stockfish 18, using `chess.engine` as an independent reader of the engine.
+Measured on the 216 Tier-1 openings at depth 20, with Stockfish 16 (reported by the Ubuntu-packaged binary on the development machine) and Stockfish 18, using `chess.engine` as an independent reader of the engine. These are the exploratory figures the decisions were based on. The pipeline's own results differ slightly and replace them: E98 is +1.08 pp, D09 is -1.79 pp, the correlation between human and engine score is -0.16, the engine term explains 63% of the variance, and the mean delta for the three curves is -0.03, -0.97 and -2.60 pp. `ARCHITECTURE.md` uses the pipeline's figures.
 
 | Question | Result |
 |---|---|
@@ -75,6 +75,6 @@ Fetcher retries, partial-month repair, move-level drivers in deployment, forecas
 - Task 1: 11 browser tests pass. Before the change 8 failed and 3 passed. The 3 that passed are the hostile-URL cases on the page as shipped, where rewriting the hash already neutralised the payload. The commit also applies to `main` alone, and its tests pass there.
 - Tasks 2 to 6: done test first. The full suite has 50 tests and passes with `.venv/bin/python -m pytest -q`, including one check against the real Stockfish binary.
 - Task 7: done with Stockfish 16. Spearman correlation between old and new delta is 0.64. 100 of 103 Black-to-move evaluations changed sign and no White-to-move evaluation did. All 498 dashboard records validate against `opencast-spec.yaml`. Trend and move fields differ from the previous build only by floating-point rounding (at most 2e-14).
-- Task 8: all pages were opened at 1280 and 390 pixels without script errors. One independent read-only review returned nine findings. Seven were confirmed and fixed with tests. One was not changed: the pages do not check the version of `openings_data.json`, because Pages publishes both together and the file is fetched without caching. One (the API key in `report.yml`) predates this work and belongs to the next batch.
+- Task 8: all pages were opened at 1280 and 390 pixels without script errors. One independent read-only review returned nine findings. Six were fixed. One was fixed in part: findings no longer describe expired forecasts as upcoming, but the latest observed month is still read from the modelled series, which today gives the same month as the processed observations. One is an accepted risk: the pages do not check the version of `openings_data.json`. Pages publishes everything together, but a browser can keep an old page for some minutes after a release while it loads the new data, and the old opening page would then show "NaN%" in the engine box until it is reloaded. Checks in the new pages cannot change that. One (the API key in `report.yml`) predates this work and belongs to the next batch. The fixes were checked with tests and not reviewed a second time.
 
 **Outstanding work and next action:** owner acceptance, then push and pull requests once authorized.

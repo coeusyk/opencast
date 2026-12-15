@@ -277,7 +277,7 @@ def render_engine(openings_data: dict) -> str:
         f"</div>"
     )
 
-    # Tile 2 — Furthest above the engine reference
+    # Tile 2: furthest above the engine reference
     if best_human:
         eco2, d2 = best_human
         name2 = _esc(d2.get("name") or eco2)
@@ -297,7 +297,7 @@ def render_engine(openings_data: dict) -> str:
             f"</div>"
         )
 
-    # Tile 3 — Furthest below the engine reference
+    # Tile 3: furthest below the engine reference
     if best_engine:
         eco3, d3 = best_engine
         name3 = _esc(d3.get("name") or eco3)
@@ -369,7 +369,7 @@ def render_engine(openings_data: dict) -> str:
   <section class="engine-section" id="delta-section">
     <h2 class="engine-section-title">Human Expected Score vs Engine Reference</h2>
     <p class="engine-section-subtitle">
-      Delta = human expected score − engine reference score, both for White.
+      Delta = human expected score minus engine reference score, both for White.
       Expected score counts a draw as half a win (2000-rated blitz, all tracked months).
       The reference converts Stockfish centipawns (depth 20) with the Lichess winning-chances curve,
       which was fitted on rapid games rated 2300 and above.
@@ -392,7 +392,7 @@ def render_engine(openings_data: dict) -> str:
 
   <!-- Section 2: Divergence Tables -->
   <section class="engine-section" id="tables-section">
-    <h2 class="engine-section-title">Greatest Engine–Human Gaps</h2>
+    <h2 class="engine-section-title">Greatest Engine-Human Gaps</h2>
     <p class="engine-section-subtitle">
       Openings whose human expected score is furthest from the engine reference.
       Human scores vary little with the engine score in these positions, so a large gap

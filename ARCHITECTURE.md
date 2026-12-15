@@ -383,10 +383,10 @@ All values are from White's side.
 - The same pull request notes that the fitted coefficient moves towards 0.002 as ratings fall. The curve is therefore probably too steep for this population, which makes gaps look larger for positions the engine scores far from zero.
 - Stockfish has changed the scale of its centipawns since 2022, so the engine version matters as well.
 
-**What delta can and cannot support.** Measured in December 2026 on the 216 openings in `engine_delta.csv`, except the engine comparison, which used two separate runs at depth 20:
+**What delta can and cannot support.** Measured in December 2026 on the 216 openings in `engine_delta.csv`, except the comparison of engine setups, which used separate runs at depth 20:
 - Human expected score hardly follows the engine score in these positions (correlation -0.16), and the engine term alone explains 63% of the variance in delta. A large gap mostly means that the engine has a strong opinion.
 - The order of openings hardly depends on the slope of the curve (rank correlation of at least 0.98 with each of the two slopes used before). The size of the gaps does: the mean delta is -0.03 pp with `exp(-cp/400)`, -0.97 pp with the Lichess curve and -2.60 pp with `10^(-cp/400)`.
-- Stockfish 16 and 18 differ by a median of 0.55 pp and by up to 3.6 pp.
+- Engine setup matters. Stockfish 16 and 18 differ by a median of 0.55 pp and by up to 3.6 pp. Stockfish 16 driven by another library at the same depth differs from the pipeline by 7 centipawns on average, about as much as the two versions differ from each other. The pipeline itself is repeatable: two runs on different machines gave the same centipawn magnitude for all 216 openings.
 - Sampling error is small (median standard error 0.10 pp). An error bar based on it alone would suggest far too much precision.
 - Delta does not measure difficulty, practicality or misplay. OpenCast has no definition of practicality yet, and nothing may be published under that name until it has one.
 
