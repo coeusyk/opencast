@@ -214,6 +214,8 @@ CLI : --apply --eco-offset N --limit M --dry-run
 
 **Terminal statuses** (not re-fetched on reruns): `pruned_tier3`, `no_file`, `error_terminal`
 
+**Fetcher exit codes:** the script runs the fetcher with `check=True`, so it stops when the fetcher ends with 1 (some months failed) or 3 (stopped early). Rerunning it continues where it stopped.
+
 ---
 
 ### `src/ingest.py` — Python
@@ -503,6 +505,10 @@ STAGES = {
     "report"  : True,
 }
 ```
+
+**Refresh policy:** a month counts as stored only if it is a key of `months`; a note in `_meta.skipped_months` never counts. When fetching (`STAGES["fetch"]`, `AUTO_FETCH_MISSING_DATA=true`, or a prompt in an interactive run), `main.py` calls the fetcher for `src/month_window.py::refresh_range()`, the last 3 closed months (UTC, never before `effective_fetch_start`), with `--refresh-before` set to today in UTC, so running the command again on the same day continues where it stopped. A month is collected about 10, 40 and 70 days after it ended, so a normal run costs at most one request per tracked opening and month, 840 for 280 openings, and cannot turn into an unplanned backfill. Older missing months are never fetched automatically. `main.py` prints which ones are missing and the repair command (`cd fetcher`, then `cargo run --release -- --from X --to Y --refresh-before <today>`) with its cost. A nonzero fetcher exit code (1 some months failed, 2 token or argument problem, 3 stopped early) is explained, the stored progress is kept and the later stages are not run.
+
+**Publication model:** `.github/workflows/update.yml` runs by hand only (`workflow_dispatch`, inputs `from`, `to`, `refresh_before`, `max_requests`), on `ubuntu-24.04` with `stockfish=16-1build1`. It fetches, recomputes with `AUTO_FETCH_MISSING_DATA=false python main.py`, and pushes `data/` and `findings/` to a new branch `data/update-<UTC date>-<run id>`. If the fetch fails or stops early, or the pipeline fails, the raw data fetched so far is still pushed to that branch and the job ends as failed; a run dispatched on that branch continues. The workflow never pushes to `main` or `develop`, never opens a pull request and never starts another workflow. A person opens the pull request to `develop`, reviews the month quality, releases to `main` and dispatches `deploy.yml`. The report comes from the report stage of `main.py`, so there is no separate report workflow. There is no schedule at present, because the workflow is disabled and a schedule would start as soon as it is enabled for a supervised manual run.
 
 ---
 

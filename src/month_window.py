@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -42,6 +42,23 @@ def _shift_month(year: int, month: int, offset: int) -> tuple[int, int]:
     """Shift calendar month by offset (negative = into the past)."""
     total = year * 12 + (month - 1) + offset
     return total // 12, total % 12 + 1
+
+
+# A month is collected about 10, 40 and 70 days after it ended, so a normal run asks again for the last 3 closed months.
+REFRESH_MONTHS = 3
+
+
+def refresh_range(today: date | None = None) -> tuple[str, str]:
+    """First and last month a normal run asks for: the last REFRESH_MONTHS closed months.
+
+    "Closed" is judged in UTC, like the fetcher, which refuses a month that is still open.
+    Never earlier than effective_fetch_start().
+    """
+    today = today or datetime.now(timezone.utc).date()
+    ly, lm = _shift_month(today.year, today.month, -1)
+    fy, fm = _shift_month(ly, lm, -(REFRESH_MONTHS - 1))
+    last = f"{ly:04d}-{lm:02d}"
+    return max(f"{fy:04d}-{fm:02d}", effective_fetch_start(latest_month=last)), last
 
 
 def earliest_tracked_month(latest_month: str, *, window: int | None = None) -> str:

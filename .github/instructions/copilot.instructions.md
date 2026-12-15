@@ -94,8 +94,9 @@ confidence, streak) must be serialized into `openings_data.json` by
 `_serialize_openings_data()`. The LLM receives computed values — it does not
 determine the trend.
 
-**CI runs off `main`.** `update.yml` → `report.yml` → `deploy.yml` are
-chained and operate on `main`. `develop` is for code review only.
+**Data updates are published by hand.** `update.yml` is manual and pushes only a
+`data/update-*` branch; a person opens the pull request to `develop`, releases to
+`main` and dispatches `deploy.yml`. There is no `report.yml` and no schedule.
 
 ---
 

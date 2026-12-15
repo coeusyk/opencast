@@ -1,32 +1,70 @@
 name: Update Data
 
+# Manual only. A run produces one data branch and nothing else: no push to main or develop, no pull
+# request, no other workflow. A person opens the pull request, reviews the month quality, releases
+# to main and dispatches the deployment.
+#
+# There is no schedule on purpose. The workflow is disabled today, and enabling it for a supervised
+# manual run must not also start a schedule.
 on:
-  schedule:
-    # Runs on the 10th rather than the 1st because the Lichess Opening Explorer
-    # typically lags 5-10 days behind month end when indexing games. Running on
-    # the 1st risks writing an undersampled win-rate snapshot for the previous
-    # month, which would corrupt the time-series and downstream forecasts.
-    # By the 10th, indexing is reliably complete for the previous calendar month.
-    - cron: '0 4 10 * *'  # 10th of every month, 4am UTC
-  workflow_dispatch:       # manual trigger
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "First month YYYY-MM. Empty means the normal range (last 3 closed months)."
+        type: string
+        required: false
+        default: ""
+      to:
+        description: "Last month YYYY-MM, before the current UTC month. Empty means the normal range."
+        type: string
+        required: false
+        default: ""
+      refresh_before:
+        description: "Ask again for stored months last checked before this date YYYY-MM-DD. Empty means today (UTC)."
+        type: string
+        required: false
+        default: ""
+      max_requests:
+        description: "Hard limit on HTTP requests to Lichess, retries included. 0 means no limit."
+        type: string
+        required: false
+        default: "900"
 
 permissions:
   contents: write
-  actions: write           # required to trigger report.yml
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
 
 jobs:
-  fetch:
-    runs-on: ubuntu-latest
-    outputs:
-      months_fetched: ${{ steps.fetch_step.outputs.months_fetched }}
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      STOCKFISH_PATH: /usr/games/stockfish
 
     steps:
+      # The dispatched ref. To continue an unfinished run, dispatch on its data branch.
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref_name }}
 
-      # ── Rust toolchain & fetcher ─────────────────────────────────────────────────────
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: |
+          pip install uv
+          uv pip install --system -r requirements.txt
+
+      - name: Install Stockfish
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y stockfish=16-1build1
+          printf 'uci\nquit\n' | "$STOCKFISH_PATH" | sed -n '1,2p'
+
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
@@ -44,130 +82,56 @@ jobs:
         run: cargo build --release
         working-directory: fetcher
 
-      # ── Fetch missing months ─────────────────────────────────────────────────────────
-      - name: Fetch missing months (incremental)
-        id: fetch_step
+      # The default range comes from src/month_window.refresh_range(), the only place that knows the rule.
+      - name: Choose months
+        id: range
+        env:
+          INPUT_FROM: ${{ inputs.from }}
+          INPUT_TO: ${{ inputs.to }}
+          INPUT_REFRESH_BEFORE: ${{ inputs.refresh_before }}
+          INPUT_MAX_REQUESTS: ${{ inputs.max_requests }}
+        run: |
+          read -r default_from default_to < <(python -c "from src.month_window import refresh_range; print(*refresh_range())")
+          from="${INPUT_FROM:-$default_from}"
+          to="${INPUT_TO:-$default_to}"
+          refresh_before="${INPUT_REFRESH_BEFORE:-$(date -u +%F)}"
+          max_requests="${INPUT_MAX_REQUESTS:-900}"
+          month_re='^[0-9]{4}-(0[1-9]|1[0-2])$'
+          [[ "$from" =~ $month_re ]] || { echo "::error::from must be YYYY-MM"; exit 1; }
+          [[ "$to" =~ $month_re ]] || { echo "::error::to must be YYYY-MM"; exit 1; }
+          [[ "$refresh_before" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "::error::refresh_before must be YYYY-MM-DD"; exit 1; }
+          [[ "$max_requests" =~ ^[0-9]+$ ]] || { echo "::error::max_requests must be a whole number"; exit 1; }
+          echo "Months ${from}..${to}, refresh before ${refresh_before}, at most ${max_requests} requests"
+          {
+            echo "from=$from"
+            echo "to=$to"
+            echo "refresh_before=$refresh_before"
+            echo "max_requests=$max_requests"
+          } >> "$GITHUB_OUTPUT"
+
+      # The only step that sees the token. The fetcher never prints it.
+      - name: Fetch months
+        id: fetch
+        shell: bash
+        working-directory: fetcher
         env:
           LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
+          FROM: ${{ steps.range.outputs.from }}
+          TO: ${{ steps.range.outputs.to }}
+          REFRESH_BEFORE: ${{ steps.range.outputs.refresh_before }}
+          MAX_REQUESTS: ${{ steps.range.outputs.max_requests }}
         run: |
-          python - <<'EOF'
-          import csv, json, subprocess, os
-          from pathlib import Path
-          from datetime import date
+          set +e
+          ./target/release/fetcher \
+            --from "$FROM" --to "$TO" \
+            --refresh-before "$REFRESH_BEFORE" \
+            --max-requests "$MAX_REQUESTS" \
+            --request-log "$RUNNER_TEMP/requests.jsonl" 2>&1 | tee "$RUNNER_TEMP/fetch.log"
+          code="${PIPESTATUS[0]}"
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          # 0 all done, 1 some months failed, 2 token or argument problem, 3 stopped early.
+          exit "$code"
 
-          def month_range(start: str, end: str) -> list:
-              sy, sm = map(int, start.split("-"))
-              ey, em = map(int, end.split("-"))
-              y, m = sy, sm
-              out = []
-              while (y, m) <= (ey, em):
-                  out.append(f"{y:04d}-{m:02d}")
-                  m += 1
-                  if m > 12:
-                      m, y = 1, y + 1
-              return out
-
-          with open("data/openings_catalog.csv", newline="") as f:
-              eco_codes = [
-                  row["eco"] for row in csv.DictReader(f)
-                  if row.get("is_tracked_core", "").lower() == "true"
-                  or row.get("is_long_tail", "").lower() == "true"
-              ]
-
-          raw_dir = Path("data/raw")
-          raw_dir.mkdir(parents=True, exist_ok=True)
-
-          # Load per-ECO month sets from consolidated files.
-          eco_month_sets = {}
-          for eco in eco_codes:
-              eco_file = raw_dir / eco[0] / f"{eco}.json"
-              if eco_file.exists():
-                  try:
-                      data = json.loads(eco_file.read_text(encoding="utf-8"))
-                      eco_month_sets[eco] = set(data.get("months", {}).keys())
-                  except Exception:
-                      eco_month_sets[eco] = set()
-              else:
-                  eco_month_sets[eco] = set()
-
-          today = date.today()
-          if today.month == 1:
-              prev_year, prev_month = today.year - 1, 12
-          else:
-              prev_year, prev_month = today.year, today.month - 1
-
-          latest_complete = f"{prev_year:04d}-{prev_month:02d}"
-
-          import sys
-          sys.path.insert(0, ".")
-          from src.month_window import effective_fetch_start
-          fetch_start = effective_fetch_start(latest_month=latest_complete)
-          months = month_range(fetch_start, latest_complete)
-          missing = [
-              month for month in months
-              if any(month not in eco_month_sets[eco] for eco in eco_codes)
-          ]
-
-          fetched_count = len(missing) if missing else 0
-
-          if missing:
-              first, last = missing[0], missing[-1]
-              print(f"Fetching {len(missing)} missing month(s): {first}..{last}")
-              env = os.environ.copy()
-              subprocess.run(
-                  ["target/release/fetcher", "--from", first, "--to", last],
-                  env=env,
-                  check=True,
-                  cwd="fetcher",
-              )
-          else:
-              print("Nothing to fetch.")
-
-          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
-              fh.write(f"months_fetched={fetched_count}\n")
-          EOF
-
-      - name: Commit fetched raw data
-        if: steps.fetch_step.outputs.months_fetched != '0'
-        run: |
-          git config user.name  "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/raw/
-          git diff --cached --quiet || git commit -m "chore: fetch raw data $(date +%Y-%m)"
-          git push
-
-  process:
-    needs: fetch
-    if: >
-      needs.fetch.outputs.months_fetched != '0' ||
-      github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref_name }}
-
-      # ── Python environment ──────────────────────────────────────────────────────────────
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install uv
-        run: pip install uv
-
-      - name: Install Python dependencies
-        run: uv pip install --system -r requirements.txt
-
-      # ── Stockfish ────────────────────────────────────────────────────────────────────
-      - name: Install Stockfish
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y stockfish
-
-      # ── Pipeline ─────────────────────────────────────────────────────────────────────
       - name: Validate raw data exists
         run: |
           count=$(find data/raw -type f -name '*.json' | wc -l)
@@ -175,10 +139,10 @@ jobs:
             echo "ERROR: data/raw/ contains no JSON files. Cannot process." >&2
             exit 1
           fi
-          echo "Found $count raw JSON files — proceeding."
+          echo "Found $count raw JSON files, proceeding."
 
-      - name: Run full pipeline via main.py (recalculate trends + rebuild dashboard)
-        id: pipeline_run
+      - name: Recompute everything via main.py
+        id: pipeline
         run: |
           start_ts=$(date +%s)
           rm -f data/processed/openings_ts.csv \
@@ -188,64 +152,78 @@ jobs:
           rm -f findings/findings.md findings/findings.json
           rm -rf data/output/dashboard/
           AUTO_FETCH_MISSING_DATA=false python main.py
-          end_ts=$(date +%s)
-          elapsed_seconds=$((end_ts - start_ts))
-          runtime_budget_minutes=$(python - <<'EOF'
-          import json
-          with open('config.json', encoding='utf-8') as f:
-              print(json.load(f).get('ci_runtime_budget_minutes', 45))
-          EOF
-          )
-          runtime_budget_seconds=$((runtime_budget_minutes * 60))
+          elapsed_seconds=$(( $(date +%s) - start_ts ))
+          runtime_budget_seconds=$(( $(python -c "import json; print(json.load(open('config.json', encoding='utf-8')).get('ci_runtime_budget_minutes', 45))") * 60 ))
           echo "Pipeline runtime: ${elapsed_seconds}s (budget ${runtime_budget_seconds}s)"
           if [ "$elapsed_seconds" -gt "$runtime_budget_seconds" ]; then
             echo "::error::Pipeline runtime ${elapsed_seconds}s exceeded budget ${runtime_budget_seconds}s"
             exit 1
           fi
 
-      - name: Commit updated outputs
-        id: data_commit
+      # Runs after a failed fetch or pipeline too, so that fetched months are never lost.
+      # After a good pipeline the outputs go along with the raw data. Otherwise only the raw data is
+      # committed, because the pipeline may have cleared generated files without rebuilding them.
+      - name: Commit to a new data branch
+        id: publish
+        if: always() && steps.fetch.outcome != 'skipped'
+        env:
+          PIPELINE_OUTCOME: ${{ steps.pipeline.outcome }}
         run: |
+          BRANCH="data/update-$(date -u +%F)-${GITHUB_RUN_ID}"
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/processed/openings_ts.csv \
-              data/output/forecasts.csv \
-              data/output/engine_delta.csv \
-                  data/output/dashboard/ \
-                  findings/ \
-                  data/openings_catalog.csv
-          if [ -f data/output/long_tail_stats.csv ]; then
-            git add -f data/output/long_tail_stats.csv
+          find data/raw -name '*.tmp.json' -delete
+          git switch -c "$BRANCH"
+          if [ "$PIPELINE_OUTCOME" = "success" ]; then
+            git add data findings
+            if [ -f data/output/long_tail_stats.csv ]; then
+              git add -f data/output/long_tail_stats.csv
+            fi
+            message="chore: update data and findings"
+          else
+            git add data/raw
+            message="chore: fetch raw data (run incomplete)"
           fi
           if git diff --cached --quiet; then
-            echo "committed=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing changed, no branch pushed."
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
           else
-            git commit -m "chore: auto-update $(date +%Y-%m)"
-            git push
-            echo "committed=true" >> "$GITHUB_OUTPUT"
-            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            git commit -m "$message"
+            git push origin "$BRANCH"
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+            echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Sync data commit to develop
-        if: success() && steps.data_commit.outputs.committed == 'true'
-        run: |
-          DATA_SHA="${{ steps.data_commit.outputs.sha }}"
-          echo "Cherry-picking data commit ${DATA_SHA} onto develop"
-          git fetch origin develop
-          git checkout develop
-          git pull --ff-only origin develop
-          if ! git cherry-pick "$DATA_SHA"; then
-            echo "::error::Cherry-pick of ${DATA_SHA} onto develop failed — manual merge resolution required"
-            git cherry-pick --abort
-            exit 1
-          fi
-          git push origin develop
-
-      - name: Trigger report workflow
-        if: success()
+      - name: Job summary
+        if: always()
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUSHED: ${{ steps.publish.outputs.pushed }}
+          BRANCH_NAME: ${{ steps.publish.outputs.branch }}
+          FETCH_OUTCOME: ${{ steps.fetch.outcome }}
+          FETCH_EXIT_CODE: ${{ steps.fetch.outputs.exit_code }}
+          PIPELINE_OUTCOME: ${{ steps.pipeline.outcome }}
         run: |
-          gh workflow run report.yml \
-            --repo "${{ github.repository }}" \
-            --ref "${{ github.ref_name }}"
+          {
+            echo "## Data update"
+            echo
+            if [ "$PUSHED" = "true" ]; then
+              echo "Data branch: \`$BRANCH_NAME\`"
+            else
+              echo "No data branch was pushed."
+            fi
+            echo
+            echo "- Fetch: ${FETCH_OUTCOME:-not run} (fetcher exit code ${FETCH_EXIT_CODE:-none}; 0 all done, 1 some months failed, 2 token or argument problem, 3 stopped early)"
+            echo "- Pipeline: ${PIPELINE_OUTCOME:-not run}"
+            echo
+            if [ -f "$RUNNER_TEMP/fetch.log" ]; then
+              echo "Fetcher summary:"
+              echo '```'
+              sed -n '/^Summary/,$p' "$RUNNER_TEMP/fetch.log"
+              echo '```'
+            fi
+            echo "Next steps:"
+            echo "1. Open a pull request from the data branch to \`develop\`."
+            echo "2. Review the month quality (months with few games, zero-game notes, failed months)."
+            echo "3. If the fetch stopped early or failed, dispatch this workflow again on the data branch to continue."
+            echo "4. Release to \`main\` and dispatch the deployment by hand."
+          } >> "$GITHUB_STEP_SUMMARY"
