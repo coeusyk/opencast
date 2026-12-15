@@ -32,6 +32,7 @@ class TrendSignal:
     sustained_months: int    # consecutive tail months in the dominant direction
     recent_volatility: float # std dev of the last 6 months of win-rate
     confidence: str          # "high" | "medium" | "low"
+    since: str | None = None # first month (YYYY-MM) of the window, None when there is too little data
 
 
 def classify_trend(
@@ -137,4 +138,5 @@ def classify_trend(
         sustained_months=streak if direction != "stable" else 0,
         recent_volatility=recent_volatility,
         confidence=confidence,
+        since=[str(m)[:7] for m, ok in zip(months, valid_mask) if ok][int(np.argmax(in_window))],
     )

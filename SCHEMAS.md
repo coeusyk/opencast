@@ -24,7 +24,6 @@ This document is the release contract for **pipeline-generated CSV/JSON artifact
 | `data/output/model_choice.json` | `src/model_selection.py` | `{eco: {tier, model}}` | Per-ECO offline model choice. |
 | `data/output/interval_calibration.json` | `src/model_selection.py` | `{model_name: {horizon: scale_factor}}` | Per-model, per-horizon interval-width calibration. |
 | `findings/findings.json` | `src/report.py` | `{schema_version, generated_at, latest_observed_month, latest_accepted_month, data_completeness, headline, panels}` | `latest_observed_month` replaced `month`, which held the date of the run. `latest_accepted_month` is the newest month used. `data_completeness` is the status of the newest observed month. |
-| `findings/narratives.json` | `src/report.py` | `{schema_version, generated_at, latest_observed_month, latest_accepted_month, data_completeness, per_opening: {eco: text}}` | Files without the current `schema_version` are withheld from the dashboard and not merged. |
 | `data/opening_lines.json` | hand-maintained | `{eco: {lines: [{id, name, starting_fen, moves_san}]}}` | Curated opening lines for the interactive board. |
 | `data/output/top_recommendations_*.json` | `src/opening_recommend.py` | `[{eco, name, score, delta, trend_slope}]` | Recommendation payload for the overview UI. |
 | `data/output/vex_hook.csv` | planned (`src/opening_recommend.py` or helper script) | `eco, representative_fen, engine_human_delta, trend_class` | Planned artifact; schema reserved but writer not yet implemented. |

@@ -4,6 +4,7 @@ import os
 import pandas as pd
 
 from ..expected_score import SCHEMA_VERSION
+from ..explanations import explain
 from ..month_window import filter_dataframe_to_tracked_window, latest_month_str
 from ..move_stats import MIN_LINE_GAMES
 
@@ -14,7 +15,6 @@ PROCESSED_CSV = os.path.join(_REPO_ROOT, "data", "processed", "openings_ts.csv")
 ENGINE_CSV = os.path.join(_REPO_ROOT, "data", "output", "engine_delta.csv")
 CATALOG_CSV = os.path.join(_REPO_ROOT, "data", "openings_catalog.csv")
 FINDINGS_JSON = os.path.join(_REPO_ROOT, "findings", "findings.json")
-NARRATIVES_JSON = os.path.join(_REPO_ROOT, "findings", "narratives.json")
 LONG_TAIL_CSV = os.path.join(_REPO_ROOT, "data", "output", "long_tail_stats.csv")
 MOVE_STATS_CSV = os.path.join(_REPO_ROOT, "data", "output", "move_stats.csv")
 OPENING_LINES_JSON = os.path.join(_REPO_ROOT, "data", "opening_lines.json")
@@ -71,17 +71,6 @@ def _load_findings_json() -> dict | None:
         return data if data.get("schema_version") == SCHEMA_VERSION else None
     except Exception:
         return None
-
-
-def _load_narratives_json() -> dict:
-    try:
-        with open(NARRATIVES_JSON, encoding="utf-8") as f:
-            data = json.load(f)
-        if not isinstance(data, dict) or "per_opening" not in data:
-            return {"per_opening": {}}
-        return data
-    except Exception:
-        return {"per_opening": {}}
 
 
 def _load_runtime_config() -> dict:
@@ -175,18 +164,11 @@ def _serialize_openings_data(
     forecasts: pd.DataFrame,
     engine_df: pd.DataFrame,
     catalog: pd.DataFrame,
-    narratives: dict | None = None,
     long_tail_df: pd.DataFrame | None = None,
     move_stats_df: pd.DataFrame | None = None,
     trend_signals: dict | None = None,
     recency: dict[str, dict] | None = None,
 ) -> dict[str, dict]:
-    fallback_narrative = "No analysis available yet."
-    # Narratives quote deltas, so text written for another schema version is withheld.
-    per_opening = {}
-    if narratives and narratives.get("schema_version") == SCHEMA_VERSION:
-        per_opening = narratives.get("per_opening", {})
-
     ecos = catalog["eco"].astype(str).tolist() if (not catalog.empty and "eco" in catalog.columns) else []
     if not ecos and not forecasts.empty and "eco" in forecasts.columns:
         ecos = sorted(forecasts["eco"].dropna().astype(str).unique().tolist())
@@ -254,8 +236,6 @@ def _serialize_openings_data(
             for field, cast in ENGINE_FIELDS.items()
         }
 
-        narrative = per_opening.get(eco, fallback_narrative)
-
         lt_stats: dict = {}
         if model_tier == 3 and long_tail_df is not None and not long_tail_df.empty:
             lt_row = long_tail_df[long_tail_df["eco"] == eco]
@@ -297,16 +277,17 @@ def _serialize_openings_data(
             **engine_fields,
             # Cached 1.x pages hide their engine box only when this field is null.
             "p_engine": None,
-            "narrative": str(narrative) if narrative is not None else fallback_narrative,
             "trend_direction": sig.direction if sig else "stable",
             "trend_slope_per_month": sig.slope_per_month if sig else 0.0,
             "trend_r_squared": sig.r_squared if sig else 0.0,
             "trend_confidence": sig.confidence if sig else "low",
             "trend_streak_months": sig.sustained_months if sig else 0,
+            "trend_since": sig.since if sig else None,
             "forecast_quality": forecast_quality,
             "model_name": model_name,
             "lines_driving_trend": lines_driving_trend,
             **lt_stats,
         }
+        serialized[eco]["narrative"] = explain(serialized[eco])
 
     return serialized

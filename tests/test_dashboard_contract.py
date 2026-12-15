@@ -16,6 +16,7 @@ from src.dashboard.pages.families import render_families
 from src.dashboard.pages.overview import render_overview
 from src.data_quality import recency
 from src.expected_score import SCHEMA_VERSION, engine_reference_score, read_engine_delta
+from src.report import _forecast_directions
 
 SPEC = yaml.safe_load((Path(__file__).resolve().parent.parent / "opencast-spec.yaml").read_text(encoding="utf-8"))
 
@@ -107,12 +108,13 @@ def test_engine_csv_from_another_schema_version_is_rejected(tmp_path):
             read_engine_delta(path)
 
 
-def test_narratives_from_another_schema_version_are_withheld():
-    text = "Humans outperform the engine here."
-    current = {"schema_version": SCHEMA_VERSION, "per_opening": {"B20": text}}
-    unstamped = {"per_opening": {"B20": text}}
-    assert _serialize(narratives=current)["B20"]["narrative"] == text
-    assert _serialize(narratives=unstamped)["B20"]["narrative"] == "No analysis available yet."
+def test_records_carry_the_text_explained_from_them():
+    signals = _forecast_directions(FORECASTS)[1]
+    data = _serialize(trend_signals=signals, recency={"B20": recency(OBSERVED, STATUS)})
+    assert data["B20"]["trend_since"] == "2026-01"
+    assert "between January 2026 and May 2026" in data["B20"]["narrative"]
+    assert "June 2026 are stored but not used, because that month is suspected partial" in data["B20"]["narrative"]
+    assert data["B99"]["narrative"].startswith("No usable game data is stored")
 
 
 def test_observed_and_accepted_months_are_kept_apart():
@@ -144,6 +146,10 @@ def test_latest_observed_month_is_not_presented_as_complete():
     assert "Analysis up to: 2026-05" in html
     assert "Latest observed month: 2026-06 (suspected partial)" in html
     assert "Last updated" not in html
+
+
+def test_openings_without_data_are_not_counted_as_stable():
+    assert "1 stable" in _pages()["overview"]  # B20, not B99
 
 
 @pytest.mark.parametrize("claim", [

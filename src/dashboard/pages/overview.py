@@ -122,6 +122,8 @@ def render_overview(
 
     if openings_data:
       for opening in openings_data.values():
+        if not opening.get("actuals"):
+          continue  # no data is not a stable trend
         direction = str(opening.get("trend_direction", "stable")).lower()
         if direction in trend_counts:
           trend_counts[direction] += 1

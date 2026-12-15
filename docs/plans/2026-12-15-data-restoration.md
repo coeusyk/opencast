@@ -71,7 +71,7 @@ Nothing is deleted because of its status. Excluded months stay gaps in the calen
 - [x] **Move tables (#56)**, branch `feat/restore-move-tables`: `src/move_stats.py`, `src/dashboard/builder.py`, `deploy.yml`.
 - [ ] **Fetcher, refresh policy, engine version and publication model (#54)**, branch `feat/fetcher-resilience`, independent of the others: `fetcher/`, `main.py`, `src/month_window.py`, `src/engine_delta.py`, `update.yml`.
 - [x] **Data quality and eligibility (#55)**, branch `feat/data-quality`, built on the move tables: `src/data_quality.py` and every stage that models or pools months, plus regenerated outputs.
-- [ ] **Deterministic explanations (#57)**, branch `feat/explanations`, built on data quality: `src/explanations.py`, `src/report.py`, the dashboard.
+- [x] **Deterministic explanations (#57)**, branch `feat/explanations`, built on data quality: `src/explanations.py`, `src/report.py`, the dashboard.
 - [x] **Probe** of at most 10 authenticated requests with the new fetcher, without writing to `data/raw/`.
 - [ ] One final review of the whole change, then the pull requests.
 
@@ -87,4 +87,5 @@ Evaluation of the forecasts, the structural-break method, duplicate catalog entr
   - Trend labels change for 73 of 280 openings (now 29 rising, 24 falling, 227 stable), and openings with a structural break go from 51 to 37. Both came in part from the two partial months.
   - All 216 engine scores are identical. Deltas move by 0.01 pp in the median and 0.07 pp at most, no label changes, and the order is the same (rank correlation 0.99996).
   - 725 move lines are published instead of 566, because March 2026 has enough games where May did not.
+- **Explanations:** all 280 openings with data have a text of 269 to 672 characters, built from their own record. A test rebuilds every published text and compares it. The other 218 say that no games are stored. The language-model code, `narratives.json` and the `groq` package are removed. The overview no longer counts openings without data as stable (227 instead of 445).
 - **Found on the way, not changed:** the model choice file is older than the rule in `src/model_selection.py`, see ARCHITECTURE.md, "Data-quality contract", "Model choice".

@@ -65,10 +65,9 @@ openings_catalog.csv  (498 ECO codes, tier flags)
         │       → data/output/engine_delta.csv
         │
         ├──▶ [src/report.py]
-        │       Groq API (llama-3.1-8b-instant) or templated fallback
+        │       summary and findings by fixed rules
         │       → findings/findings.md
         │       → findings/findings.json
-        │       → findings/narratives.json  (per-ECO narrative, merged incrementally)
         │
         └──▶ [src/visualizer.py] (compatibility facade)
           delegates to src/dashboard/* package
@@ -123,8 +122,7 @@ opencast/
 │
 ├── findings/
 │   ├── findings.md            ← narrative findings report (auto-generated)
-│   └── findings.json          ← structured findings payload (Groq or templated)
-│   └── narratives.json        ← per-ECO narrative text (merged incrementally)
+│   └── findings.json          ← structured findings payload
 │
 ├── src/
 │   ├── __init__.py
@@ -134,7 +132,8 @@ opencast/
 │   ├── select_openings.py     ← per-ECO tier classification → openings_catalog.csv
 │   ├── timeseries.py          ← model-selected forecasting + break detection
 │   ├── engine_delta.py        ← Stockfish eval → delta computation (Tier 1 only)
-│   ├── report.py              ← Groq LLM → findings.md + findings.json + narratives.json
+│   ├── explanations.py        ← analysis text of an opening, from its record
+│   ├── report.py              ← findings.md + findings.json
 │   ├── visualizer.py          ← public compatibility facade for dashboard generation
 │   ├── dashboard/
 │   │   ├── __init__.py
@@ -433,33 +432,32 @@ All values are from White's side.
 
 **Decision: Lichess curve, not Stockfish's own win/draw/loss estimate.** `UCI_ShowWDL` describes engine play. For these positions it expects draws in 92% of games on average, while the observed share is 5.6%, and it would put the Old Benoni (A44) 41 pp below the reference. The earlier `exp(-cp/400)` curve had no documented source, and the chart drew a third curve, `10^(-cp/400)`.
 
-**Decision: version 2.0.0 without a transition period.** In version 1, `delta` was an unweighted win rate that ignored draws, minus a curve applied to the side to move's centipawn score, so the engine input had the wrong sign whenever Black was to move. Keeping both meanings under similar names would invite mixing them. `p_engine` and `human_win_rate_2000` are gone, every artifact carries `schema_version`, and `engine_delta.csv` files and narratives from another version are refused or withheld. Deltas from the two versions must not be compared.
+**Decision: version 2.0.0 without a transition period.** In version 1, `delta` was an unweighted win rate that ignored draws, minus a curve applied to the side to move's centipawn score, so the engine input had the wrong sign whenever Black was to move. Keeping both meanings under similar names would invite mixing them. `p_engine` and `human_win_rate_2000` are gone, every artifact carries `schema_version`, and `engine_delta.csv` files and findings from another version are refused or withheld. Deltas from the two versions must not be compared.
 
 ---
 
-### `src/report.py` — Python (Groq-powered)
+### `src/explanations.py` — Python
 
-**Responsibility:** Generate findings.md, findings.json, and narratives.json using
-Groq's `llama-3.1-8b-instant` model, with a templated fallback when the API is unavailable.
+**Responsibility:** The analysis text on every opening page. `explain(record)` turns one record of `openings_data.json` into a few sentences by fixed rules: results with games and period, trend, forecast with its range and confidence, gap to the engine reference, and games that are stored but not used. A part without data is left out or named as missing.
+
+The same record always gives the same text, and every number in it is a field of that record. No network, key, clock or random number is involved. The text states what was observed and keeps to "Engine-human comparison contract": it gives no causes and no advice, and says nothing about difficulty or quality of play.
+
+**Decision: no language model.** Until December 2026 `report.py` could ask Groq for texts, while the workflow passed a Gemini key, so no text had been written since May. That path was removed instead of repaired. Its output could not be checked against the rules above, and it was the only reason for a key in the report stage. Generated text can come back later as a separate, optional step that never replaces these sentences.
+
+---
+
+### `src/report.py` — Python
+
+**Responsibility:** Write findings.md and findings.json by fixed rules.
 
 **Interface:**
 ```
 INPUT  : data/output/forecasts.csv
          data/output/engine_delta.csv
+         data/processed/openings_ts.csv, month_quality.csv  (recency and status)
 OUTPUT : findings/findings.md
          findings/findings.json
-         findings/narratives.json  (per-ECO, merged incrementally)
 ```
-
-**Groq model:** `llama-3.1-8b-instant`
-- RPM: 30, RPD: 14,400
-- TPM: 6,000, TPD: 500,000
-
-**Rate-limit strategy:**
-- Call 1: Main `findings.json` with condensed data (top-5/bottom-5 delta + forecast summary)
-- Calls 2+: Per-opening narratives in batches of `NARRATIVE_BATCH_SIZE=8` openings
-- 22-second sleep between narrative batches to stay within 6K TPM
-- Exponential backoff on 429 errors (up to 3 retries)
 
 **`findings.json` schema:**
 ```json
@@ -478,13 +476,7 @@ OUTPUT : findings/findings.md
 }
 ```
 
-**`narratives.json` contract (per-opening, used by visualizer):**
-```json
-{ "schema_version": "2.1.0", "generated_at": "...", "latest_observed_month": "...", "latest_accepted_month": "...", "data_completeness": "...",
-  "per_opening": { "B20": "narrative text ...", ... } }
-```
-Narratives and findings quote deltas. The dashboard ignores either file without the current `schema_version`. The opening page does the same in the browser: it hides the engine box and the analysis text when the record has another major version, and the engine box when a number is missing. Records also carry `p_engine: null`, so that a 1.x page still in a browser cache hides its engine box. The report stage replaces an outdated `narratives.json` with an empty one. An opening without an engine comparison is passed to the prompt as `null`, never as a zero gap.
-
+Findings quote deltas, so the dashboard ignores the file without the current `schema_version`. The opening page does the same in the browser: it hides the engine box and the analysis text when the record has another major version, and the engine box when a number is missing. Records also carry `p_engine: null`, so that a 1.x page still in a browser cache hides its engine box.
 ---
 
 ### `src/visualizer.py` + `src/dashboard/*` — Python
@@ -498,7 +490,6 @@ INPUT  : data/output/forecasts.csv
          data/output/engine_delta.csv
          data/openings_catalog.csv
          findings/findings.json          (optional; graceful degradation if absent)
-         findings/narratives.json        (optional)
 OUTPUT : data/output/dashboard/
 ```
 
@@ -509,7 +500,7 @@ OUTPUT : data/output/dashboard/
 | `index.html` | Overview: headline insights from findings.json + 3 Plotly panels |
 | `openings.html` | Searchable/sortable/filterable table of all openings |
 | `families.html` | ECO family summary (A–E) with avg win rate |
-| `opening.html` | Per-opening detail: Plotly forecast, engine box, AI narrative (?eco=B20) |
+| `opening.html` | Per-opening detail: Plotly forecast, engine box, analysis text (?eco=B20) |
 | `assets/shared.css` | Design tokens, nav, table, widget component styles |
 | `assets/nav.js` | Active-link highlight script |
 | `assets/opening.js` | Per-opening interactive view logic |
@@ -587,7 +578,6 @@ plotly
 stockfish
 python-chess
 scipy
-groq
 python-dotenv
 ```
 
@@ -605,5 +595,4 @@ python-dotenv
 | Opening catalogue coverage | openings_catalog.csv drives all pipeline stages; openings absent from it are silently ignored |
 | Engine delta CI budget | Total Stockfish evaluation must complete in < 5 min; warning logged if exceeded |
 | Timeseries per-ECO budget | Each ECO must complete in < 60s; warning logged if exceeded |
-| Groq TPM limit (6K/min) | Per-opening narrative batches of 8, 22s sleep between batches |
 | GitHub Pages root path | deploy.yml uploads `data/output/dashboard/`; `index.html` is the Pages entry point |

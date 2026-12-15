@@ -451,10 +451,7 @@ function renderMissingState(chartEl) {
 	const wrapper = document.createElement("div");
 	wrapper.style.cssText = `margin-top:2rem;padding:1.5rem 2rem;border:1px solid ${GRID_COLOR};border-radius:8px;`;
 	wrapper.appendChild(setStyle(safeText("p", "No game data available for this opening."), `margin:0 0 0.75rem;font-size:1rem;font-weight:600;color:${TEXT_PRIMARY};`));
-	const explain = document.createElement("p");
-	explain.style.cssText = `margin:0 0 1rem;font-size:0.875rem;color:${TEXT_SECONDARY};`;
-	explain.append(document.createTextNode("This opening is classified as "), setStyle(safeText("strong", "Tier 3"), `color:${TEXT_PRIMARY};`), document.createTextNode(" — it exists in the ECO catalog but doesn't meet the minimum volume threshold for analysis."));
-	wrapper.append(explain, buildTierLegendTable(), setStyle(safeText("p", "Data will appear here automatically once this opening meets the volume threshold."), `margin:1rem 0 0;font-size:0.8rem;color:${TEXT_SECONDARY};opacity:0.7;`));
+	wrapper.append(setStyle(safeText("p", "OpenCast does not collect games for every opening in the ECO catalog, so nothing can be said about the results of this one."), `margin:0 0 1rem;font-size:0.875rem;color:${TEXT_SECONDARY};`), buildTierLegendTable());
 	chartEl.appendChild(wrapper);
 }
 

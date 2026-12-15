@@ -65,6 +65,18 @@ def test_engine_box_shows_a_current_record(open_page):
     assert page.locator("#opening-narrative").is_visible()
 
 
+def test_analysis_text_of_the_record_is_shown_as_plain_text(open_page):
+    page = open_page({**RECORD, "narrative": "White scored 51.0% <b>here</b>."})
+    assert page.locator("#opening-narrative p").inner_text() == "White scored 51.0% <b>here</b>."
+
+
+def test_opening_without_data_says_so_and_promises_nothing(open_page):
+    text = open_page({**RECORD, "actuals": [], "data_status": "missing", "model_tier": 3}).locator("body").inner_text()
+    assert "No game data available for this opening." in text
+    assert "nothing can be said about the results of this one" in text
+    assert "automatically" not in text
+
+
 def test_a_later_minor_version_is_still_shown(open_page):
     assert open_page({**RECORD, "schema_version": "2.9.0"}).locator("#engine-box").is_visible()
 

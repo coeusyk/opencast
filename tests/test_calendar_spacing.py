@@ -35,7 +35,16 @@ def test_recent_window_is_twelve_calendar_months():
     # An old fall, a gap and a recent rise. The old months are outside the last year.
     months = _months((2024, 1, 6), (2025, 7, 12))
     values = pd.Series([0.60, 0.58, 0.56, 0.54, 0.52, 0.50] + [0.50, 0.51, 0.52, 0.53, 0.54, 0.55])
-    assert classify_trend("B20", values, months=months).slope_per_month == pytest.approx(0.01)
+    signal = classify_trend("B20", values, months=months)
+    assert signal.slope_per_month == pytest.approx(0.01)
+    assert signal.since == "2025-07"
+
+
+def test_window_starts_at_the_last_break():
+    months = _months((2025, 1, 12))
+    breaks = pd.Series([m == "2025-05" for m in months])
+    signal = classify_trend("B20", pd.Series(np.linspace(0.4, 0.5, 12)), structural_breaks=breaks, months=months)
+    assert signal.since == "2025-05"
 
 
 def test_streak_does_not_cross_a_gap():

@@ -19,7 +19,6 @@ from .data_access import (
     OUTPUT_DIR,
     PROCESSED_CSV,
     _load_findings_json,
-    _load_narratives_json,
     _safe_read_forecasts,
     _serialize_openings_data,
 )
@@ -38,7 +37,6 @@ def run_visualizer() -> None:
     engine_df = read_engine_delta(ENGINE_CSV) if os.path.exists(ENGINE_CSV) else pd.DataFrame()
     catalog = pd.read_csv(CATALOG_CSV) if os.path.exists(CATALOG_CSV) else pd.DataFrame()
     findings = _load_findings_json()
-    narratives = _load_narratives_json()
     try:
         long_tail_df = pd.read_csv(LONG_TAIL_CSV) if os.path.exists(LONG_TAIL_CSV) else pd.DataFrame()
     except Exception:
@@ -94,7 +92,6 @@ def run_visualizer() -> None:
         forecasts,
         engine_df,
         catalog,
-        narratives,
         long_tail_df,
         move_stats_df,
         trend_signals=trend_signals,

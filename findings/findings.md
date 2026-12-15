@@ -1,6 +1,6 @@
 # OpenCast Findings
 
-*Generated: 2026-12-15 14:54 UTC*
+*Generated: 2026-12-15 14:58 UTC*
 
 *Analysis uses accepted months up to 2026-03. The latest observed month, 2026-05, is suspected partial and left out.*
 
@@ -665,4 +665,4 @@ White's observed expected score is 49.2%, against an engine reference score of 6
 
 ---
 
-*Generated using templated analysis (Groq LLM call below).*
+*Generated from the data by fixed rules.*

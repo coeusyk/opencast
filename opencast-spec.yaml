@@ -23,7 +23,8 @@ info:
     `p_engine` was replaced by `engine_reference_score`. `human_win_rate` is
     now pooled over games. Records without `schema_version` are 1.x.
 
-    Version 2.1.0 (additive): `latest_observed_month` and `data_completeness`.
+    Version 2.1.0 (additive): `latest_observed_month`, `data_completeness` and
+    `trend_since`.
     From this version on `actuals` and everything calculated from them hold
     accepted months only. See ARCHITECTURE.md, "Data-quality contract".
 
@@ -179,7 +180,7 @@ components:
         trend_slope_per_month:
           type: number
           format: float
-          description: Slope of the win-rate trend in percentage-points per month.
+          description: Slope of the win-rate trend per calendar month, as a fraction (0.001 is 0.1 pp).
         trend_r_squared:
           type: number
           format: float
@@ -190,6 +191,12 @@ components:
         trend_streak_months:
           type: integer
           description: Number of consecutive months the current trend direction has held.
+        trend_since:
+          type: [string, "null"]
+          description: >
+            First month (YYYY-MM) of the window the trend is fitted to: the last
+            structural break, otherwise the last 12 calendar months. Null when
+            the window has fewer than 3 months.
 
         # Forecast quality (cleared to null for Tier-3)
         forecast_quality:
@@ -204,7 +211,9 @@ components:
 
         narrative:
           type: string
-          description: LLM-generated or templated analysis paragraph for this opening.
+          description: >
+            Analysis text, built from this record by the fixed rules in
+            src/explanations.py. Every number in it is a field of the record.
 
         lines_driving_trend:
           type: array
