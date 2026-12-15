@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from ..expected_score import read_engine_delta
 from ..month_window import filter_dataframe_to_tracked_window
 from .data_access import (
     ASSETS_DIR,
@@ -32,7 +33,7 @@ def run_visualizer() -> None:
     os.makedirs(ASSETS_DIR, exist_ok=True)
 
     forecasts = _safe_read_forecasts()
-    engine_df = pd.read_csv(ENGINE_CSV) if os.path.exists(ENGINE_CSV) else pd.DataFrame()
+    engine_df = read_engine_delta(ENGINE_CSV) if os.path.exists(ENGINE_CSV) else pd.DataFrame()
     catalog = pd.read_csv(CATALOG_CSV) if os.path.exists(CATALOG_CSV) else pd.DataFrame()
     findings = _load_findings_json()
     narratives = _load_narratives_json()
@@ -90,7 +91,6 @@ def run_visualizer() -> None:
         forecasts,
         engine_df,
         catalog,
-        findings,
         narratives,
         long_tail_df,
         move_stats_df,

@@ -11,7 +11,7 @@ This document is the release contract for **pipeline-generated CSV/JSON artifact
 | `data/processed/openings_ts.csv` | `src/ingest.py` | `month, eco, opening_name, rating_bracket, white, draws, black, total, white_win_rate, low_confidence` | One row per ECO-month. Rows below the configured minimum monthly game count are excluded. |
 | `data/output/move_stats.csv` | `src/move_stats.py` | `eco, month, uci, san, games, white_win_rate, share_of_games, delta_share_12m, delta_wr_12m` | One row per ECO-month-move. Delta columns may be blank for the first 12 observations in a move series. |
 | `data/output/forecasts.csv` | `src/timeseries.py` | `eco, opening_name, month, actual, forecast, lower_ci, upper_ci, is_forecast, structural_break, model_tier, forecast_quality, model_tier_override, model_name` | Historical rows keep `actual`; forecast rows keep the interval columns. |
-| `data/output/engine_delta.csv` | `src/engine_delta.py` | `eco, opening_name, engine_cp, p_engine, human_win_rate_2000, delta, interpretation` | Tier-1 only. Missing or malformed move chains are skipped per opening. |
+| `data/output/engine_delta.csv` | `src/engine_delta.py` | `eco, opening_name, engine_cp, engine_reference_score, human_win_rate, human_draw_rate, human_loss_rate, human_expected_score, human_games, delta, interpretation, engine, schema_version` | Tier-1 only, from White's side. Openings with malformed moves or no human games have no row. `delta` is `human_expected_score - engine_reference_score` as a fraction. Definitions and limits: ARCHITECTURE.md, "Engine-human comparison contract". Readers must use `read_engine_delta()`, which refuses any other `schema_version`. |
 | `data/output/model_eval_summary.csv` | `src/model_eval.py` | `eco, model_name, horizon, mae_pp, rmse_pp, coverage_95, n_samples` | Offline evaluation output for Track 1 model selection. |
 | `data/output/model_selection.csv` | `src/model_selection.py` | `eco, model_tier, recommended_model, confidence, mae_pp, coverage_95, reason` | Audit artifact for model-choice decisions and fallback rationale. |
 
@@ -21,9 +21,15 @@ This document is the release contract for **pipeline-generated CSV/JSON artifact
 |---|---|---|---|
 | `data/output/model_choice.json` | `src/model_selection.py` | `{eco: {tier, model}}` | Per-ECO offline model choice. |
 | `data/output/interval_calibration.json` | `src/model_selection.py` | `{model_name: {horizon: scale_factor}}` | Per-model, per-horizon interval-width calibration. |
+| `findings/findings.json` | `src/report.py` | `{schema_version, generated_at, latest_observed_month, data_completeness, headline, panels}` | `latest_observed_month` replaced `month`, which held the date of the run. `data_completeness` is always `unverified` until a stage checks it. |
+| `findings/narratives.json` | `src/report.py` | `{schema_version, generated_at, latest_observed_month, data_completeness, per_opening: {eco: text}}` | Files without the current `schema_version` are withheld from the dashboard and not merged. |
 | `data/opening_lines.json` | hand-maintained | `{eco: {lines: [{id, name, starting_fen, moves_san}]}}` | Curated opening lines for the interactive board. |
 | `data/output/top_recommendations_*.json` | `src/opening_recommend.py` | `[{eco, name, score, delta, trend_slope}]` | Recommendation payload for the overview UI. |
 | `data/output/vex_hook.csv` | planned (`src/opening_recommend.py` or helper script) | `eco, representative_fen, engine_human_delta, trend_class` | Planned artifact; schema reserved but writer not yet implemented. |
+
+## Schema Version
+
+`schema_version` covers the analytical meaning of the engine-human fields and equals `info.version` in `opencast-spec.yaml`. Version 2.0.0 changed how `delta` is calculated, so a delta from an unmarked (version 1) artifact is not comparable with a current one. Any further change to the meaning of a published field needs a new major version, in `src/expected_score.py` and the spec together.
 
 ## Operational Rules
 

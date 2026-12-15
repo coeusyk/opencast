@@ -137,7 +137,7 @@ function buildDivergenceTables(openings) {
           `<th style="width:38%">OPENING NAME</th>` +
           `<th style="width:16%;text-align:right">ENGINE CP</th>` +
           `<th style="width:18%;text-align:right">\u0394 (PP)</th>` +
-          `<th style="width:16%;text-align:center">CONF.</th>` +
+          `<th style="width:16%;text-align:center" title="Confidence in the win-rate forecast, not in the gap">FCST CONF.</th>` +
         `</tr></thead>` +
         `<tbody>${trs}</tbody>` +
       `</table>`
@@ -277,14 +277,14 @@ def render_engine(openings_data: dict) -> str:
         f"</div>"
     )
 
-    # Tile 2 — Largest Human Outperformance
+    # Tile 2 — Furthest above the engine reference
     if best_human:
         eco2, d2 = best_human
         name2 = _esc(d2.get("name") or eco2)
-        val2 = f"+{d2['delta'] * 100:.2f} pp"
+        val2 = f"{d2['delta'] * 100:+.2f} pp"
         tile2 = (
             f'<div class="metric-tile">'
-            f'<p class="metric-label">Largest Human Outperformance</p>'
+            f'<p class="metric-label">Furthest Above Reference</p>'
             f'<p class="metric-value" style="color:#7BE495">{_esc(val2)}</p>'
             f'<p class="metric-sub">{_esc(eco2)} — {name2}</p>'
             f"</div>"
@@ -292,19 +292,19 @@ def render_engine(openings_data: dict) -> str:
     else:
         tile2 = (
             f'<div class="metric-tile">'
-            f'<p class="metric-label">Largest Human Outperformance</p>'
+            f'<p class="metric-label">Furthest Above Reference</p>'
             f'<p class="metric-value">—</p>'
             f"</div>"
         )
 
-    # Tile 3 — Largest Engine Advantage
+    # Tile 3 — Furthest below the engine reference
     if best_engine:
         eco3, d3 = best_engine
         name3 = _esc(d3.get("name") or eco3)
-        val3 = f"{d3['delta'] * 100:.2f} pp"
+        val3 = f"{d3['delta'] * 100:+.2f} pp"
         tile3 = (
             f'<div class="metric-tile">'
-            f'<p class="metric-label">Largest Engine Advantage</p>'
+            f'<p class="metric-label">Furthest Below Reference</p>'
             f'<p class="metric-value" style="color:#F28DA6">{_esc(val3)}</p>'
             f'<p class="metric-sub">{_esc(eco3)} — {name3}</p>'
             f"</div>"
@@ -312,15 +312,14 @@ def render_engine(openings_data: dict) -> str:
     else:
         tile3 = (
             f'<div class="metric-tile">'
-            f'<p class="metric-label">Largest Engine Advantage</p>'
+            f'<p class="metric-label">Furthest Below Reference</p>'
             f'<p class="metric-value">—</p>'
             f"</div>"
         )
 
     subtitle = (
-        f"Stockfish evaluation vs. human performance across {n_evaluated} openings. "
-        f"Identifies where engine theory and human play diverge — useful for "
-        f"opening book construction and engine tuning."
+        f"Observed human results next to an engine-derived reference score for {n_evaluated} openings. "
+        f"The reference is a heuristic, not a prediction for these players."
     )
 
     divergence_rows = _config_int("dashboard_divergence_table_rows", 12)
@@ -368,19 +367,21 @@ def render_engine(openings_data: dict) -> str:
 
   <!-- Section 1: Delta Distribution -->
   <section class="engine-section" id="delta-section">
-    <h2 class="engine-section-title">Human vs Engine Win Probability</h2>
+    <h2 class="engine-section-title">Human Expected Score vs Engine Reference</h2>
     <p class="engine-section-subtitle">
-      Delta = human win rate − Stockfish win probability (depth 20).
-      Positive = humans outperform engine prediction.
+      Delta = human expected score − engine reference score, both for White.
+      Expected score counts a draw as half a win (2000-rated blitz, all tracked months).
+      The reference converts Stockfish centipawns (depth 20) with the Lichess winning-chances curve,
+      which was fitted on rapid games rated 2300 and above.
       Top {divergence_rows} per side by absolute delta. Tier-1 openings only.
     </p>
     <div class="engine-section-box">
       <div class="delta-legend">
         <span class="delta-legend-item">
-          <span class="delta-swatch" style="background:#4DA3A6"></span>Human outperforms engine
+          <span class="delta-swatch" style="background:#4DA3A6"></span>Human score above reference
         </span>
         <span class="delta-legend-item">
-          <span class="delta-swatch" style="background:#D163A7"></span>Engine outperforms human
+          <span class="delta-swatch" style="background:#D163A7"></span>Human score below reference
         </span>
       </div>
       <div id="delta-chart-rows" class="scroll-subtle">
@@ -393,13 +394,14 @@ def render_engine(openings_data: dict) -> str:
   <section class="engine-section" id="tables-section">
     <h2 class="engine-section-title">Greatest Engine–Human Gaps</h2>
     <p class="engine-section-subtitle">
-      Openings where engine evaluation most diverges from human outcomes.
-      These are the positions most worth studying for engine book depth.
+      Openings whose human expected score is furthest from the engine reference.
+      Human scores vary little with the engine score in these positions, so a large gap
+      mostly reflects a strong engine opinion. It does not show that an opening is hard to play.
     </p>
     <div class="divergence-wrap">
       <div class="divergence-card">
         <div class="divergence-card-header">
-          <span class="divergence-card-title">Human Outperforms Engine</span>
+          <span class="divergence-card-title">Human Score Above Reference</span>
           <span class="divergence-card-badge">Top {divergence_rows}</span>
         </div>
         <div id="table-human-wins" class="divergence-card-body scroll-subtle">
@@ -408,7 +410,7 @@ def render_engine(openings_data: dict) -> str:
       </div>
       <div class="divergence-card">
         <div class="divergence-card-header">
-          <span class="divergence-card-title">Engine Outperforms Human</span>
+          <span class="divergence-card-title">Human Score Below Reference</span>
           <span class="divergence-card-badge">Top {divergence_rows}</span>
         </div>
         <div id="table-engine-wins" class="divergence-card-body scroll-subtle">

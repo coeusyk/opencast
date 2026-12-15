@@ -2,13 +2,10 @@
 
 ## Project Goal
 
-Forecast chess opening win rate trajectories using model-selected time-series forecasting,
-and quantify the gap between engine-theoretical win probability and actual human
-performance across rating brackets. Two differentiators over existing Lichess
-analytics projects:
+Forecast chess opening win rate trajectories using model-selected time-series forecasting, and compare observed human scores with an engine-derived reference score at 2000-rated blitz. Two differentiators over existing Lichess analytics projects:
 
 1. **Per-opening model selection** on monthly win rate time series (ARIMA/Holt-Winters/mean/naive)
-2. **Engine-human delta** — Stockfish centipawn eval vs actual human win rate
+2. **Engine-human delta**: observed human expected score minus a reference score derived from Stockfish
 
 **v0.4.0 release note (Track 1):** model selection artifacts added (`model_choice.json`, `interval_calibration.json`); current selection run chose 249 Holt-Winters and 29 mean models across 278 forecasted ECOs.
 
@@ -62,7 +59,7 @@ openings_catalog.csv  (498 ECO codes, tier flags)
         │
         ├──▶ [src/engine_delta.py]
         │       Stockfish (UCI, depth 20) ◀── FEN after move 8 of each Tier-1 opening
-        │       centipawn → win probability → delta
+        │       centipawn → engine reference score → delta
         │       → data/output/engine_delta.csv
         │
         ├──▶ [src/report.py]
@@ -109,7 +106,7 @@ opencast/
 │   └── output/
 │       ├── forecasts.csv      ← ARIMA / HW forecasts with confidence intervals
 │       ├── move_stats.csv     ← per-move monthly share/win-rate trend metrics
-│       ├── engine_delta.csv   ← centipawn vs human win rate delta per opening
+│       ├── engine_delta.csv   ← human expected score vs engine reference score per opening
 │       └── dashboard/         ← multi-page static site (served as GitHub Pages root)
 │           ├── index.html     ← overview: headline insights + 3 panels
 │           ├── openings.html  ← sortable/filterable table of all openings
@@ -344,34 +341,58 @@ test on residuals (`statsmodels.stats.diagnostic.acorr_ljungbox`, lags=10, α=0.
 
 ### `src/engine_delta.py` — Python (secondary differentiator)
 
-**Responsibility:** Evaluate each opening's position after move 8 with Stockfish,
-convert centipawn score to theoretical win probability, and compute delta against
-actual human win rates.
+**Responsibility:** Evaluate the final position of each opening's catalog moves (1 to 19 plies) with Stockfish, convert the score to a reference score, and compare it with observed human results.
 
 **Interface:**
 ```
-INPUT  : openings.json (ECO → FEN after move 8)
-         data/processed/openings_ts.csv (for human win rates at 2000+ bracket)
-         data/openings_catalog.csv
-OUTPUT : data/output/engine_delta.csv
-```
-
-**Output schema:**
-```
-eco | opening_name | engine_cp | p_engine | human_win_rate_2000 | delta | interpretation
+INPUT  : data/openings_catalog.csv (moves, model_tier)
+         data/processed/openings_ts.csv (monthly White wins, draws, losses)
+OUTPUT : data/output/engine_delta.csv (columns in SCHEMAS.md)
 ```
 
 **Tier filtering:** Only evaluates ECOs with `model_tier == 1`.
 
-**Centipawn → probability conversion:**
-$$P_{engine}(cp) = \frac{1}{1 + e^{-cp/400}}$$
+**Stockfish interface:** UCI subprocess via `python-stockfish` wrapper, depth 20, hash 256MB, `turn_perspective=False`. The wrapper's default reports scores for the side to move, so this argument is required. The engine version is written to the `engine` column because results depend on it.
 
-**Delta interpretation:**
-- `delta > 0.04` : humans outperform engine prediction
-- `delta < -0.04` : opening systematically misplayed
-- `|delta| < 0.04` : consistent with engine evaluation
+---
 
-**Stockfish interface:** UCI subprocess via `python-stockfish` wrapper, depth 20, hash 256MB.
+### Engine-human comparison contract
+
+This section is the authority for what the comparison means. The formulas are defined once, in `src/expected_score.py`, and used by the pipeline, the charts and the reports. The contract version is `SCHEMA_VERSION` there, and equals `info.version` in `opencast-spec.yaml`.
+
+All values are from White's side.
+
+| Field | Kind | Definition |
+|---|---|---|
+| `engine_cp` | engine | Stockfish centipawns, positive when White is better, whoever is to move. A forced mate is stored as 10000 or -10000. |
+| `engine_reference_score` | derived, heuristic | `1 / (1 + exp(-0.00368208 * cp))`, with `cp` limited to plus or minus 1000. |
+| `human_win_rate`, `human_draw_rate`, `human_loss_rate` | observed | White's results divided by games, pooled over all tracked months. |
+| `human_expected_score` | observed | `(wins + 0.5 * draws) / games`, pooled the same way, so a month counts in proportion to its games. |
+| `delta` | comparison | `human_expected_score - engine_reference_score`, stored as a fraction. 0.01 is one percentage point. |
+
+`human_expected_score` is measured. `engine_reference_score` is not: it is called a reference, never an expectation, a prediction or a probability.
+
+**Labels.** Above +0.04 the human score is "above the engine reference", below -0.04 it is "below", and otherwise it is "close to" it. The labels describe the gap and do not explain it.
+
+**Missing data.** An opening without human games has no row in the CSV and `null` in the dashboard JSON. Months under `min_monthly_games` are left out before pooling. `latest_observed_month` is the newest month with any observations. It is not a statement about completeness, which is published separately as `data_completeness: "unverified"` because no stage checks it yet. April and May 2026, for example, hold about half and a third of the usual number of games.
+
+**Where the curve comes from.** It is the Lichess winning-chances curve. [lichess-org/lila pull request 11148](https://github.com/lichess-org/lila/pull/11148) (July 2022) states that the coefficient was fitted with `scipy.optimize.curve_fit` on 75,000 positions from rapid games rated 2300 and above. The limit of 1000 centipawns is also Lichess's.
+
+**Limits of the curve.**
+- It was fitted on stronger players, in slower games, over all phases of the game. Here it is applied to 2000-rated blitz and to opening positions only.
+- The same pull request notes that the fitted coefficient moves towards 0.002 as ratings fall. The curve is therefore probably too steep for this population, which makes gaps look larger for positions the engine scores far from zero.
+- Stockfish has changed the scale of its centipawns since 2022, so the engine version matters as well.
+
+**What delta can and cannot support.** Measured on the 216 Tier-1 openings in December 2026:
+- Human expected score hardly follows the engine score in these positions (correlation -0.16), and the engine term alone explains 63% of the variance in delta. A large gap mostly means that the engine has a strong opinion.
+- The order of openings is robust to the slope of the curve (rank correlation of at least 0.98 with the two slopes used before). The size of the gaps is not: the mean moves between -0.2 and -2.9 pp.
+- Stockfish 16 and 18 differ by a median of 0.55 pp and by up to 3.6 pp.
+- Sampling error is small (median standard error 0.10 pp). An error bar based on it alone would suggest far too much precision.
+- Delta does not measure difficulty, practicality or misplay. OpenCast has no definition of practicality yet, and nothing may be published under that name until it has one.
+
+**Decision: Lichess curve, not Stockfish's own win/draw/loss estimate.** `UCI_ShowWDL` describes engine play. For these positions it expects draws in 92% of games on average, while the observed share is 5.6%, and it would put the Old Benoni (A44) 41 pp below the reference. The earlier `exp(-cp/400)` curve had no documented source, and the chart drew a third curve, `10^(-cp/400)`.
+
+**Decision: version 2.0.0 without a transition period.** In version 1, `delta` was an unweighted win rate that ignored draws, minus a curve applied to the side to move's score, so its sign was wrong whenever Black was to move. Keeping both meanings under similar names would invite mixing them. `p_engine` and `human_win_rate_2000` are gone, every artifact carries `schema_version`, and `engine_delta.csv` files and narratives from another version are refused or withheld. Deltas from the two versions must not be compared.
 
 ---
 
@@ -402,8 +423,10 @@ OUTPUT : findings/findings.md
 **`findings.json` schema:**
 ```json
 {
+  "schema_version": "2.0.0",
   "generated_at": "YYYY-MM-DD",
-  "month": "YYYY-MM",
+  "latest_observed_month": "YYYY-MM",
+  "data_completeness": "unverified",
   "headline": "...",
   "panels": {
     "forecast": { "insight": "...", "highlight_ecos": ["ECO1"] },
@@ -415,8 +438,10 @@ OUTPUT : findings/findings.md
 
 **`narratives.json` contract (per-opening, used by visualizer):**
 ```json
-{ "per_opening": { "B20": "narrative text ...", ... } }
+{ "schema_version": "2.0.0", "generated_at": "...", "latest_observed_month": "...", "data_completeness": "unverified",
+  "per_opening": { "B20": "narrative text ...", ... } }
 ```
+Narratives quote deltas. A file without the current `schema_version` is not shown and not merged into new output.
 
 ---
 
@@ -494,8 +519,7 @@ STAGES = {
 ]
 ```
 
-Used by `engine_delta.py` for Stockfish FEN evaluation. The full catalog is driven
-by `data/openings_catalog.csv` (498 ECO codes).
+Used by `ingest.py` for opening names. The full catalog is driven by `data/openings_catalog.csv` (498 ECO codes), which also supplies the moves that `engine_delta.py` evaluates.
 
 ---
 

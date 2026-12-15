@@ -4,6 +4,7 @@ from urllib.parse import quote
 import pandas as pd
 
 from ..charts import _build_panel1_figure, _build_panel2_figure, _build_panel3_figure
+from ...month_window import latest_month_str
 from ..data_access import CATALOG_CSV
 from ..shell import _nav_html, _page_shell
 
@@ -28,7 +29,7 @@ def render_overview(
     if not fc_only.empty and "forecast_quality" in fc_only.columns and "eco" in fc_only.columns:
         eco_quality = fc_only.dropna(subset=["eco"]).groupby("eco", as_index=False)["forecast_quality"].first()
         high_conf_openings = int(eco_quality["forecast_quality"].astype(str).str.lower().eq("high").sum())
-    last_updated = (findings_json or {}).get("month", "—")
+    latest_month = latest_month_str(actuals_only["month"]) if n_months else None
 
     panels = (findings_json or {}).get("panels", {})
     fc_insight = panels.get("forecast", {}).get("insight", "")
@@ -92,24 +93,23 @@ def render_overview(
     abs_delta_eco = "—"
     abs_delta_name = "—"
     abs_delta_val = 0.0
-    abs_delta_human = None
-    abs_delta_engine = None
-    overperformers = 0
-    underperformers = 0
+    abs_delta_extra = ""
+    n_above = 0
+    n_below = 0
 
     if not engine_df.empty and "delta" in engine_df.columns and "eco" in engine_df.columns:
       summary_df = engine_df.dropna(subset=["delta", "eco"]).copy()
-      overperformers = int((summary_df["delta"] >= 0.05).sum())
-      underperformers = int((summary_df["delta"] <= -0.05).sum())
+      n_above = int((summary_df["delta"] >= 0.05).sum())
+      n_below = int((summary_df["delta"] <= -0.05).sum())
       if not summary_df.empty:
         top_abs = summary_df.assign(abs_delta=summary_df["delta"].abs()).sort_values("abs_delta", ascending=False).iloc[0]
         abs_delta_eco = str(top_abs["eco"])
         abs_delta_name = _resolve_name(abs_delta_eco, str(top_abs.get("opening_name", "")))
         abs_delta_val = float(top_abs["delta"])
-        if "human_win_rate_2000" in top_abs.index and pd.notna(top_abs.get("human_win_rate_2000")):
-          abs_delta_human = float(top_abs["human_win_rate_2000"])
-        if "p_engine" in top_abs.index and pd.notna(top_abs.get("p_engine")):
-          abs_delta_engine = float(top_abs["p_engine"])
+        abs_delta_extra = (
+          f"Human expected score {top_abs['human_expected_score'] * 100:.1f}%, "
+          f"engine reference {top_abs['engine_reference_score'] * 100:.1f}%"
+        )
 
     steep_eco = "—"
     steep_name = "—"
@@ -182,13 +182,8 @@ def render_overview(
         names = forecasts[forecasts["eco"] == ma3_eco]["opening_name"]
         ma3_name = _resolve_name(ma3_eco, str(names.iloc[0]).strip() if not names.empty else "")
 
-    abs_delta_text = f"{abs_delta_val * 100:+.2f} pp vs engine"
+    abs_delta_text = f"{abs_delta_val * 100:+.2f} pp vs engine reference"
     abs_delta_class = "positive" if abs_delta_val > 0.005 else "negative" if abs_delta_val < -0.005 else "neutral"
-    abs_delta_extra = (
-      f"Engine: {abs_delta_engine * 100:.1f}% → Human: {abs_delta_human * 100:.1f}%"
-      if abs_delta_human is not None and abs_delta_engine is not None
-      else ""
-    )
     steep_delta_text = f"{steep_fc_delta * 100:+.4f} pp/month" if steep_fc_delta is not None else "—"
     steep_delta_class = "positive" if (steep_fc_delta or 0) > 0 else "negative" if (steep_fc_delta or 0) < 0 else "neutral"
     ma3_text = f"{ma3_delta * 100:+.2f} pp (last 3M)" if ma3_delta is not None else "—"
@@ -467,21 +462,22 @@ body { font-family: 'Satoshi', 'Inter', sans-serif !important; }
         '<span class="hero-word-theory">theory</span>'
         ' and <span class="hero-word-practical">practical play</span> diverge.</h1>'
         '<p class="hero-body">OpenCast analyzes monthly Lichess opening data, forecasts '
-        'win-rate movement, and highlights where human results outperform or lag behind '
-        'engine expectation.</p>'
+        'win-rate movement, and shows where human scores sit above or below an '
+        'engine-derived reference.</p>'
         '<div class="hero-stats">'
         f'<div class="stat-pill" data-count="{n_openings}" data-suffix=" openings tracked">{n_openings} openings tracked</div>'
         f'<div class="stat-pill" data-count="{n_months}" data-suffix=" months of data">{n_months} months of data</div>'
         f'<div class="stat-pill" data-count="{high_conf_openings}" data-suffix=" high-confidence forecasts">{high_conf_openings} high-confidence forecasts</div>'
-        f'<div class="stat-pill">Last updated: {_esc(last_updated)}</div>'
+        f'<div class="stat-pill">Latest observed month: {_esc((latest_month or "—")[:7])}</div>'
+        '<div class="stat-pill">Completeness: not verified</div>'
         '</div>'
         '<div class="signal-row">'
         f'<span class="signal-chip rise">↑ {_esc(trend_counts["rising"])} rising</span>'
         f'<span class="signal-chip fall">↓ {_esc(trend_counts["falling"])} falling</span>'
         f'<span class="signal-chip flat">→ {_esc(trend_counts["stable"])} stable</span>'
         '<span class="signal-row-break"></span>'
-        f'<span class="signal-chip rise">+5pp outperformance: {_esc(overperformers)}</span>'
-        f'<span class="signal-chip fall">-5pp underperformance: {_esc(underperformers)}</span>'
+        f'<span class="signal-chip rise">5+ pp above engine reference: {_esc(n_above)}</span>'
+        f'<span class="signal-chip fall">5+ pp below engine reference: {_esc(n_below)}</span>'
         '</div>'
         '<div class="hero-actions">'
         '<a href="openings.html" class="btn-primary">Explore openings</a>'
@@ -489,7 +485,7 @@ body { font-family: 'Satoshi', 'Inter', sans-serif !important; }
         '</div>'
         '</div>'
         '<div class="hero-visual">'
-        + _proof_card("Largest absolute engine delta", abs_delta_eco, abs_delta_name, abs_delta_class, abs_delta_text, abs_delta_extra)
+        + _proof_card("Largest gap to engine reference",abs_delta_eco, abs_delta_name, abs_delta_class, abs_delta_text, abs_delta_extra)
         + _proof_card("Largest absolute forecast slope", steep_eco, steep_name, steep_delta_class, steep_delta_text, "OLS trend slope")
         + _proof_card("Fastest rising by 3-month MA", ma3_eco, ma3_name, "positive", ma3_text, "Latest 3M moving-average acceleration")
         + '</div>'
@@ -510,16 +506,21 @@ body { font-family: 'Satoshi', 'Inter', sans-serif !important; }
         )
 
     fc_body_text = str(fc_body or fc_insight or "Recent forecast signal is limited; monitor upcoming months for clearer direction.")
-    ed_body_text = str(ed_body or ed_insight or "Engine and practical outcomes are compared to identify where play diverges from theory.")
-    hm_body_text = str(hm_body or hm_insight or "Family-level win-rate aggregates highlight where practical performance clusters.")
+    ed_body_text = str(ed_body or ed_insight or "Human expected score is compared with an engine-derived reference score.")
+    # The curve's limits are stated here, next to the chart, whoever wrote the insight above.
+    ed_body_text += (
+      " The reference is the Lichess winning-chances curve, fitted on stronger players in slower games."
+      " It is a heuristic yardstick, so the size of a gap does not show how hard or how well played an opening is."
+    )
+    hm_body_text = str(hm_body or hm_insight or "Average human expected score for White in each ECO family.")
     if "50%" not in hm_body_text:
-      hm_body_text += " Use 50% as parity baseline: persistent deviations indicate family-level practical tilt."
+      hm_body_text += " Expected score counts a draw as half a win, so 50% means an even result."
 
     body = (
         hero_html
         + _section("Win Rate Forecasts", fc_title, fc_body_text, fig1_html)
         + _section("Engine Delta", ed_title, ed_body_text, fig2_html, reverse=True)
-        + _section("ECO Family Win Rates", hm_title, hm_body_text, fig3_html)
+        + _section("ECO Family Expected Scores", hm_title, hm_body_text, fig3_html)
         + '<p class="browse-link"><a href="openings.html">→ Browse all openings</a></p>'
     )
 

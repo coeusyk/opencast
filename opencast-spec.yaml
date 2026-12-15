@@ -2,7 +2,7 @@ openapi: "3.1.0"
 
 info:
   title: OpenCast Dashboard Data Contract
-  version: "1.0.0"
+  version: "2.0.0"
   description: >
     OpenCast is a static site with no HTTP server. This document defines the
     exact shapes of every JSON object the Python pipeline serialises and the
@@ -12,7 +12,16 @@ info:
 
     Maintenance: update this file whenever data_access.py adds or removes
     fields from _serialize_openings_data(), or whenever families.py changes
-    its FamilySummary aggregation.
+    its FamilySummary aggregation. info.version must equal SCHEMA_VERSION in
+    src/expected_score.py.
+
+    Version 2.0.0 (breaking): `delta` is calculated differently and is not
+    comparable with 1.x. In 1.x it was an unweighted White win rate, which
+    ignored draws, minus a 1/400 logistic of the score of the side to move,
+    which had the wrong sign whenever Black was to move. It is now
+    human_expected_score minus engine_reference_score, both from White's side.
+    `p_engine` was replaced by `engine_reference_score`. `human_win_rate` is
+    now pooled over games. Records without `schema_version` are 1.x.
 
 components:
   schemas:
@@ -26,6 +35,7 @@ components:
         Per-ECO record serialised to assets/openings_data.json by
         data_access._serialize_openings_data(). Keyed by ECO code (e.g. "B20").
       required:
+        - schema_version
         - name
         - eco_group
         - model_tier
@@ -41,6 +51,10 @@ components:
         - narrative
         - lines_driving_trend
       properties:
+        schema_version:
+          type: string
+          const: "2.0.0"
+          description: Version of this contract. Absent in 1.x records.
         name:
           type: string
           description: Human-readable opening name from openings_catalog.csv.
@@ -71,7 +85,10 @@ components:
         latest_tracked_month:
           type: string
           nullable: true
-          description: Most recent month with observed win-rate data (YYYY-MM), from actuals.
+          description: >
+            Most recent month with observed win-rate data (YYYY-MM), from actuals.
+            Observed does not mean complete: a recent month can hold only part of
+            its games, and completeness is not verified.
         forecast:
           type: array
           items:
@@ -84,35 +101,63 @@ components:
             description: ISO date string (YYYY-MM-DD or YYYY-MM-01).
           description: Months where a structural break was detected (Chow test).
 
-        # Engine delta fields (Tier-1 only; null for Tier-2/3)
+        # Engine-human comparison (Tier-1 only; all null for Tier-2/3 and when
+        # there are no human games). Everything is from White's side. Formulas,
+        # provenance and limits: ARCHITECTURE.md, "Engine-human comparison contract".
         engine_cp:
           type: integer
           nullable: true
-          description: Stockfish centipawn evaluation at depth 20.
-        p_engine:
+          description: >
+            Stockfish centipawn evaluation at depth 20. Positive = better for
+            White, whoever is to move. A forced mate is 10000 or -10000.
+        engine_reference_score:
           type: number
           format: float
           nullable: true
           description: >
-            Engine win probability derived from engine_cp via the logistic
-            formula used in engine_delta.py.
+            Heuristic reference on a 0-1 score scale, derived from engine_cp with
+            the Lichess winning-chances curve. Not observed, and not a prediction
+            calibrated for 2000-rated blitz.
         human_win_rate:
           type: number
           format: float
           nullable: true
-          description: Observed human win rate (white) at 2000-rated blitz.
+          description: Observed share of games won by White, pooled over all tracked months.
+        human_draw_rate:
+          type: number
+          format: float
+          nullable: true
+          description: Observed share of drawn games, pooled the same way.
+        human_loss_rate:
+          type: number
+          format: float
+          nullable: true
+          description: Observed share of games lost by White, pooled the same way.
+        human_expected_score:
+          type: number
+          format: float
+          nullable: true
+          description: >
+            Observed average score for White, (wins + 0.5 * draws) / games,
+            pooled the same way.
+        human_games:
+          type: integer
+          nullable: true
+          description: Number of games behind the human fields.
         delta:
           type: number
           format: float
           nullable: true
           description: >
-            human_win_rate − p_engine.
-            Positive = humans outperform engine prediction.
-            Negative = engine outperforms human play.
+            human_expected_score - engine_reference_score, as a fraction
+            (0.01 = 1 percentage point). Positive = the human score is above the
+            reference. It does not measure difficulty, practicality or misplay.
         interpretation:
           type: string
           nullable: true
-          description: Text label for the delta magnitude (e.g. "humans outperform engine").
+          description: >
+            Neutral text label for delta, with a threshold of 4 percentage points
+            (e.g. "human score is above the engine reference").
 
         # Trend signal fields (from trend_classifier.TrendSignal)
         trend_direction:
