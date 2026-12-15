@@ -131,10 +131,12 @@ def _should_fetch(window: list[str]) -> bool:
         return False
 
     first, last = window[0], window[-1]
+    requests = len(_tracked_ecos()) * len(window)
     answer = input(
-        f"Ask Lichess again for the last {len(window)} closed month(s) ({first}..{last})? [Y/n]: "
+        f"Ask Lichess again for the last {len(window)} closed month(s) ({first}..{last}), "
+        f"about {requests} requests? [y/N]: "
     ).strip().lower()
-    return answer in {"", "y", "yes"}
+    return answer in {"y", "yes"}
 
 
 def _print_repair_hint(older: list[str]) -> None:
@@ -164,9 +166,8 @@ def _run_fetch(first: str, last: str) -> int:
         return 2
 
     print(f"--- Stage: fetch ({first}..{last}) ---")
-    if not Path("fetcher/target/debug/fetcher").exists():
-        print("Building fetcher...")
-        subprocess.run(["cargo", "build"], cwd="fetcher", check=True)
+    # Always build: an old binary does not know the current flags, and cargo does nothing when it is up to date.
+    subprocess.run(["cargo", "build"], cwd="fetcher", check=True)
 
     cmd = [
         "target/debug/fetcher", "--from", first, "--to", last,

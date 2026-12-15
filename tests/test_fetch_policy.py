@@ -86,7 +86,7 @@ def fake_run(monkeypatch, returncode=0):
 
     def run(cmd, **kwargs):
         calls.append((cmd, kwargs))
-        return SimpleNamespace(returncode=returncode)
+        return SimpleNamespace(returncode=0 if cmd[0] == "cargo" else returncode)
 
     monkeypatch.setattr(pipeline.subprocess, "run", run)
     return calls
@@ -109,8 +109,10 @@ def test_the_fetcher_gets_the_refresh_range_and_todays_date(repo, monkeypatch, c
     monkeypatch.setenv("AUTO_FETCH_MISSING_DATA", "true")
     calls = fake_run(monkeypatch)
     pipeline.main()
-    assert len(calls) == 1
-    cmd, kwargs = calls[0]
+    # An old binary exists in the fixture, yet the fetcher is always built first so that it knows the flags.
+    assert len(calls) == 2
+    assert calls[0][0] == ["cargo", "build"] and calls[0][1]["cwd"] == "fetcher"
+    cmd, kwargs = calls[1]
     assert cmd[1:] == ["--from", "2026-04", "--to", "2026-06", "--refresh-before", "2026-07-15"]
     assert cmd[0].endswith("target/debug/fetcher")
     assert kwargs["cwd"] == "fetcher"
@@ -122,7 +124,8 @@ def test_older_missing_months_are_printed_with_the_repair_command_and_not_fetche
     calls = fake_run(monkeypatch)
     pipeline.main()
     out = capsys.readouterr().out
-    assert len(calls) == 1 and "2026-01" not in calls[0][0]
+    fetches = [c for c, _ in calls if c[0] != "cargo"]
+    assert len(fetches) == 1 and "2026-01" not in fetches[0]
     assert "2026-01" in out and "2026-03" in out
     assert "cd fetcher" in out
     assert "--from 2026-01 --to 2026-03 --refresh-before 2026-07-15" in out
@@ -134,6 +137,18 @@ def test_nothing_is_fetched_without_the_switch_in_a_non_interactive_run(repo, mo
     calls = fake_run(monkeypatch)
     pipeline.main()
     assert calls == []
+
+
+@pytest.mark.parametrize("answer, fetches", [("", 0), ("n", 0), ("yes", 1), ("y", 1), ("Y", 1)])
+def test_the_prompt_defaults_to_no_and_names_the_request_count(repo, monkeypatch, answer, fetches):
+    monkeypatch.setattr(pipeline.sys.stdin, "isatty", lambda: True, raising=False)
+    prompts = []
+    monkeypatch.setattr("builtins.input", lambda p="": prompts.append(p) or answer)
+    calls = fake_run(monkeypatch)
+    pipeline.main()
+    assert "[y/N]" in prompts[0]
+    assert "about 6 requests" in prompts[0]  # two tracked openings times three months
+    assert len([c for c, _ in calls if c[0] != "cargo"]) == fetches
 
 
 @pytest.mark.parametrize("code", [1, 2, 3])
@@ -237,6 +252,8 @@ def test_the_update_job_pushes_only_a_new_data_branch():
     assert "data/update-" in text
     pushes = [l.strip() for l in text.splitlines() if "git push" in l]
     assert pushes and all('"$BRANCH"' in l for l in pushes), pushes
+    # A re-run of the same run id must not collide with the branch of the first attempt.
+    assert re.search(r'BRANCH="data/update-\$\(date -u \+%F\)-\$\{GITHUB_RUN_ID\}-\$\{GITHUB_RUN_ATTEMPT\}"', text)
     assert "pull-requests" not in text and "gh pr" not in text
 
 

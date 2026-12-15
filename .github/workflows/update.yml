@@ -169,7 +169,8 @@ jobs:
         env:
           PIPELINE_OUTCOME: ${{ steps.pipeline.outcome }}
         run: |
-          BRANCH="data/update-$(date -u +%F)-${GITHUB_RUN_ID}"
+          # The attempt number keeps a re-run of the same run from colliding with the first attempt's branch.
+          BRANCH="data/update-$(date -u +%F)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           find data/raw -name '*.tmp.json' -delete
