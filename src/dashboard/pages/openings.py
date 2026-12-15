@@ -266,7 +266,8 @@ def render_openings_table(
       if (p.has("groups")) state.groups = p.get("groups").split(",").filter(Boolean);
       if (p.has("tiers")) state.tiers = p.get("tiers").split(",").filter(Boolean);
       if (p.has("qualities")) state.qualities = p.get("qualities").split(",").filter(Boolean);
-      if (p.has("sort")) state.sortCol = p.get("sort");
+      const col = p.get("sort");
+      if ([...document.querySelectorAll(".sortable")].some(th => th.dataset.col === col)) state.sortCol = col;
       if (p.has("asc")) state.asc = p.get("asc") !== "0";
     }} catch (_) {{}}
   }}
@@ -385,34 +386,52 @@ def render_openings_table(
     return v > 0.005 ? "#7BE495" : v < -0.005 ? "#F28DA6" : TEXT_SECONDARY;
   }}
   const TIER_TOOLTIP = "T1: >={tier1_games} avg monthly games + >={min_months} months -> model-selected forecast + engine evaluation\\nT2: {tier2_games}-{tier2_hi} avg monthly games -> model-selected trend, no engine delta\\nT3: <{tier2_games} avg monthly games -> descriptive stats only";
+  /* Rows are built as DOM nodes: URL state and opening names must never be parsed as HTML or script. */
+  function el(tag, content, style, attrs) {{
+    const node = document.createElement(tag);
+    node.append(content);
+    Object.assign(node.style, style || {{}});
+    Object.assign(node, attrs || {{}});
+    return node;
+  }}
   function tierBadge(t) {{
-    return '<span class="tier-badge tier-badge-' + t + '" title="' + TIER_TOOLTIP + '">T' + t + '</span>';
+    return el("span", "T" + t, null, {{ className: "tier-badge tier-badge-" + t, title: TIER_TOOLTIP }});
   }}
   function qualityBadge(q, tier) {{
-    if (!q || tier === 3) return '<span style="color:' + TEXT_SECONDARY + '">—</span>';
-    return '<span class="quality-badge quality-badge-' + q + '">' + q + '</span>';
+    if (!q || tier === 3) return el("span", "—", {{ color: TEXT_SECONDARY }});
+    return el("span", q, null, {{ className: "quality-badge quality-badge-" + q }});
   }}
   function renderRows(rows) {{
-    const html = rows.map((r) => {{
-      const color = ECO_COLORS[r.group] || TEXT_PRIMARY;
-      const backState = window.location.hash.slice(1);
-      const href = 'opening.html?eco=' + encodeURIComponent(r.eco) + (backState ? '&back=' + backState : '');
-      return '<tr tabindex="0" role="link"' +
-        ' onclick="location.href=\\'' + href + '\\'"' +
-        ' onkeydown="if(event.key===\\'Enter\\'||event.key===\\' \\'){{event.preventDefault();location.href=\\'' + href + '\\'}}">' +
-        '<td style="font-weight:600;color:' + color + '">' + r.eco + '</td>' +
-        '<td>' + r.name + '</td>' +
-        '<td style="text-align:center;">' + tierBadge(r.tier) + '</td>' +
-        '<td style="text-align:right;">' + fmtPct(r.win_rate) + '</td>' +
-        '<td style="text-align:center;">' + (r.has_fc ? 'Yes' : '<span style="color:' + TEXT_SECONDARY + '">No</span>') + '</td>' +
-        '<td style="text-align:center;">' + qualityBadge(r.quality, r.tier) + '</td>' +
-        '<td style="text-align:right;color:' + deltaColor(r.delta) + '">' + fmtDelta(r.delta) + '</td>' +
-        '<td style="text-align:center;"><a href="' + href + '" style="color:' + ACCENT + ';text-decoration:none;" onclick="event.stopPropagation()">Details</a></td>' +
-        '</tr>';
-    }}).join('');
-    tbody.innerHTML = html || '';
+    const backState = window.location.hash.slice(1);
+    const center = {{ textAlign: "center" }};
+    tbody.replaceChildren(...rows.map((r) => {{
+      /* The hash is encoded once here and decoded once by opening.js, so every filter survives the round trip. */
+      const href = "opening.html?eco=" + encodeURIComponent(r.eco) +
+        (backState ? "&back=" + encodeURIComponent(backState) : "");
+      const tr = el("tr", "", null, {{ tabIndex: 0 }});
+      tr.setAttribute("role", "link");
+      tr.append(
+        el("td", r.eco, {{ fontWeight: "600", color: ECO_COLORS[r.group] || TEXT_PRIMARY }}),
+        el("td", r.name),
+        el("td", tierBadge(r.tier), center),
+        el("td", fmtPct(r.win_rate), {{ textAlign: "right" }}),
+        el("td", r.has_fc ? "Yes" : el("span", "No", {{ color: TEXT_SECONDARY }}), center),
+        el("td", qualityBadge(r.quality, r.tier), center),
+        el("td", fmtDelta(r.delta), {{ textAlign: "right", color: deltaColor(r.delta) }}),
+        el("td", el("a", "Details", {{ color: ACCENT, textDecoration: "none" }}, {{ href }}), center),
+      );
+      return tr;
+    }}));
     requestAnimationFrame(updateScrollFade);
   }}
+  function openRow(e) {{
+    const row = e.target.closest("tr");
+    if (row) window.location.href = row.querySelector("a").href;
+  }}
+  tbody.addEventListener("click", (e) => {{ if (!e.target.closest("a")) openRow(e); }});
+  tbody.addEventListener("keydown", (e) => {{
+    if (e.key === "Enter" || e.key === " ") {{ e.preventDefault(); openRow(e); }}
+  }});
   function updateSortIcons() {{
     sortHeaders.forEach((th) => {{
       const icon = th.querySelector('.sort-icon');
