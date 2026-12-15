@@ -42,11 +42,11 @@ def run_visualizer() -> None:
         long_tail_df = pd.read_csv(LONG_TAIL_CSV) if os.path.exists(LONG_TAIL_CSV) else pd.DataFrame()
     except Exception:
         long_tail_df = pd.DataFrame()
-    try:
-        move_stats_df = pd.read_csv(MOVE_STATS_CSV) if os.path.exists(MOVE_STATS_CSV) else pd.DataFrame()
-        move_stats_df = filter_dataframe_to_tracked_window(move_stats_df, "month")
-    except Exception:
-        move_stats_df = pd.DataFrame()
+    # The table is not committed. Without this check a fresh checkout publishes empty move sections.
+    move_stats_df = pd.read_csv(MOVE_STATS_CSV) if os.path.exists(MOVE_STATS_CSV) else pd.DataFrame()
+    if move_stats_df.empty:
+        raise RuntimeError("move_stats.csv is missing or empty. Rebuild it with: python -m src.move_stats")
+    move_stats_df = filter_dataframe_to_tracked_window(move_stats_df, "month")
 
     assets_root = Path(__file__).resolve().parent.parent / "assets"
     for asset_name in (

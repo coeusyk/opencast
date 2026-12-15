@@ -288,11 +288,16 @@ components:
         delta_share_12m:
           type: [number, "null"]
           format: float
-          description: 12-month change in share_of_games (positive = growing popularity).
+          description: >
+            Change in share_of_games against the same month a year earlier
+            (positive = growing popularity). Null when that month is not stored
+            or the move was not listed in it.
         delta_wr_12m:
           type: [number, "null"]
           format: float
-          description: 12-month change in white_win_rate.
+          description: >
+            Change in white_win_rate against the same month a year earlier.
+            Also null when either month has fewer than 100 games with the move.
 
     # ──────────────────────────────────────────────────────────────────────
     # Aggregated per-family summary computed at build time in families.py.
