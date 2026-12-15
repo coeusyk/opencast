@@ -12,6 +12,7 @@ except Exception:  # pragma: no cover
 
 STAGES = {
     "fetch"  : False,  # set True to re-fetch from Lichess
+    "quality": True,
     "ingest" : True,
     "moves"  : True,
     "select" : True,
@@ -223,6 +224,12 @@ def main():
         )
 
     force_recompute = fetched
+
+    if STAGES["quality"]:  # always: it takes a second and every later stage depends on it
+        print("--- Stage: data quality ---")
+        from src.data_quality import refresh_public_totals, run_data_quality
+        refresh_public_totals()
+        run_data_quality()
 
     if STAGES["ingest"] and not _skip_or_force(PROCESSED_CSV, "ingest", force_recompute):
         print("--- Stage: ingest ---")

@@ -14,8 +14,9 @@ from src.dashboard.data_access import _serialize_openings_data
 from src.dashboard.pages.engine import render_engine
 from src.dashboard.pages.families import render_families
 from src.dashboard.pages.overview import render_overview
+from src.data_quality import recency
 from src.expected_score import SCHEMA_VERSION, engine_reference_score, read_engine_delta
-from src.month_window import latest_observed_month
+from src.report import _forecast_directions
 
 SPEC = yaml.safe_load((Path(__file__).resolve().parent.parent / "opencast-spec.yaml").read_text(encoding="utf-8"))
 
@@ -41,6 +42,10 @@ FORECASTS = pd.DataFrame([
 ])
 
 
+STATUS = pd.Series({"2026-05": "accepted", "2026-06": "suspected_partial", "2026-08": "missing"})
+OBSERVED = pd.DataFrame({"month": ["2026-05", "2026-06", "2026-07"], "total": [900, 450, 0]})
+
+
 def _serialize(**kwargs):
     return _serialize_openings_data(FORECASTS, ENGINE, CATALOG, **kwargs)
 
@@ -48,7 +53,7 @@ def _serialize(**kwargs):
 def _pages():
     data = _serialize()
     return {
-        "overview": render_overview(FORECASTS, ENGINE, None, openings_data=data, latest_observed_month="2026-06"),
+        "overview": render_overview(FORECASTS, ENGINE, None, openings_data=data, recency=recency(OBSERVED, STATUS)),
         "engine": render_engine(data),
         "families": render_families(FORECASTS, engine_df=ENGINE, catalog=CATALOG, openings_data=data),
     }
@@ -70,7 +75,7 @@ def test_opening_records_match_the_spec():
     assert SPEC["info"]["version"] == SCHEMA_VERSION
     record_spec = SPEC["components"]["schemas"]["OpeningRecord"]
     validator = Draft202012Validator({"$ref": "#/components/schemas/OpeningRecord", **SPEC})
-    for eco, record in _serialize().items():
+    for eco, record in _serialize(recency={"B20": recency(OBSERVED, STATUS)}).items():
         assert [f"{eco}.{e.json_path}: {e.message}" for e in validator.iter_errors(record)] == []
         assert set(record) <= set(record_spec["properties"]), eco
 
@@ -103,19 +108,24 @@ def test_engine_csv_from_another_schema_version_is_rejected(tmp_path):
             read_engine_delta(path)
 
 
-def test_narratives_from_another_schema_version_are_withheld():
-    text = "Humans outperform the engine here."
-    current = {"schema_version": SCHEMA_VERSION, "per_opening": {"B20": text}}
-    unstamped = {"per_opening": {"B20": text}}
-    assert _serialize(narratives=current)["B20"]["narrative"] == text
-    assert _serialize(narratives=unstamped)["B20"]["narrative"] == "No analysis available yet."
+def test_records_carry_the_text_explained_from_them():
+    signals = _forecast_directions(FORECASTS)[1]
+    data = _serialize(trend_signals=signals, recency={"B20": recency(OBSERVED, STATUS)})
+    assert data["B20"]["trend_since"] == "2026-01"
+    assert "between January 2026 and May 2026" in data["B20"]["narrative"]
+    assert "June 2026 are stored but not used, because that month is suspected partial" in data["B20"]["narrative"]
+    assert data["B99"]["narrative"].startswith("No usable game data is stored")
 
 
-def test_latest_observed_month_comes_from_observed_games():
-    # The forecast series ends in May. June has games, July has none.
-    observed = pd.DataFrame({"month": ["2026-05", "2026-06", "2026-07"], "total": [900, 450, 0]})
-    assert latest_observed_month(observed) == "2026-06"
-    assert latest_observed_month(observed.iloc[:0]) is None
+def test_observed_and_accepted_months_are_kept_apart():
+    # June has games but is partial, July has none.
+    assert recency(OBSERVED, STATUS) == {
+        "latest_observed_month": "2026-06", "latest_accepted_month": "2026-05", "data_completeness": "suspected_partial"}
+    assert recency(OBSERVED, STATUS.drop("2026-06"))["data_completeness"] == "unverified"
+    assert set(recency(OBSERVED.iloc[:0], STATUS).values()) == {None}
+    record = _serialize(recency={"B20": recency(OBSERVED, STATUS)})["B20"]
+    assert (record["latest_tracked_month"], record["latest_observed_month"], record["data_completeness"]) == (
+        "2026-05", "2026-06", "suspected_partial")
 
 
 def test_overview_sections_are_labelled_by_their_headings():
@@ -133,9 +143,13 @@ def test_old_cached_pages_find_no_engine_comparison():
 
 def test_latest_observed_month_is_not_presented_as_complete():
     html = _pages()["overview"]
-    assert "Latest observed month: 2026-06" in html
-    assert "Completeness: not verified" in html
+    assert "Analysis up to: 2026-05" in html
+    assert "Latest observed month: 2026-06 (suspected partial)" in html
     assert "Last updated" not in html
+
+
+def test_openings_without_data_are_not_counted_as_stable():
+    assert "1 stable" in _pages()["overview"]  # B20, not B99
 
 
 @pytest.mark.parametrize("claim", [

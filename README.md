@@ -40,9 +40,9 @@ See [findings/findings.md](findings/findings.md) and [findings/findings.json](fi
 2. **Fetch (Rust)** - `fetcher` queries `explorer.lichess.ovh` month-by-month and stores one consolidated JSON per ECO at `data/raw/{group}/{ECO}.json` (e.g. `data/raw/A/A00.json`) with `months` and `_meta.skipped_months`.
 3. **Bootstrap Expansion** - `scripts/temp_bootstrap_openings.py` activates selected ECO batches, fetches missing months ECO-by-ECO, applies early-stop/coverage pruning, and persists fetch completion tracking (`bootstrap_fetch_complete`, `bootstrap_fetched_until`, `bootstrap_fetch_status`) in the catalog.
 4. **Freshness Guard (main.py)** - `main.py` detects missing complete months from `config.json::fetch_start` through the latest complete month, and can auto-fetch when `AUTO_FETCH_MISSING_DATA=true`. In non-interactive runs (CI), fetch is disabled unless explicitly enabled.
-5. **Ingest** - `src/ingest.py` normalizes consolidated raw files into `data/processed/openings_ts.csv`.
+5. **Check & Ingest** - `src/data_quality.py` gives every month a status (`data/processed/month_quality.csv`), and only accepted months are analysed. The rules are in [ARCHITECTURE.md](ARCHITECTURE.md), "Data-quality contract". `src/ingest.py` normalizes consolidated raw files into `data/processed/openings_ts.csv`.
 6. **Analyze** - `src/timeseries.py` fits ARIMA (Tier 1) and Holt-Winters (Tier 2), then writes forecasts to `data/output/forecasts.csv`. `src/engine_delta.py` computes engine-human deltas in `data/output/engine_delta.csv` and skips malformed SAN move tokens instead of aborting the whole stage.
-7. **Report & Visualize** - `src/report.py` writes `findings/findings.md` and `findings/findings.json` (Gemini-assisted with template fallback). `src/visualizer.py` generates the static dashboard site in `data/output/dashboard/`, including tier tags on opening detail pages.
+7. **Report & Visualize** - `src/report.py` writes `findings/findings.md` and `findings/findings.json`. `src/visualizer.py` generates the static dashboard site in `data/output/dashboard/`. The analysis text on the opening pages comes from `src/explanations.py`. All texts are built from the data by fixed rules, without a language model or key.
 
 ---
 
@@ -60,12 +60,6 @@ cp -n .env.example .env
 
 # Lichess API token (free at https://lichess.org/account/oauth/token)
 export LICHESS_TOKEN=<your_token>
-
-# Gemini API key (optional, for Gemini-generated findings)
-export GEMINI_API_KEY=<your_gemini_api_key>
-
-# Groq API key (optional, for fast LLM inference)
-export GROQ_API_KEY=<your_groq_api_key>
 
 # Build the Rust fetcher
 cd fetcher && cargo build --release && cd ..
@@ -87,11 +81,7 @@ AUTO_FETCH_MISSING_DATA=false python main.py
 python scripts/temp_bootstrap_openings.py --apply --eco-offset 240
 ```
 
-> **Stockfish 16** must be installed separately: `sudo apt install stockfish`
-
-> **Gemini API key** (optional): `GEMINI_API_KEY` in `.env` powers AI-generated findings. `report.py` falls back to templated text if the key is absent.
-
-> **Groq API key** (optional): `GROQ_API_KEY` in `.env` enables fast LLM inference as an alternative backend.
+> **Stockfish 16** must be installed separately. On Ubuntu 24.04: `sudo apt install stockfish=16-1build1`. Elsewhere set `STOCKFISH_PATH` to a Stockfish 16 binary. The engine stage stops with any other version, because its scores would not be comparable.
 
 ---
 
@@ -207,10 +197,8 @@ flowchart TB
 
 - **Rust** ≥ 1.75 (stable) — for the Lichess fetcher  
 - **Python** ≥ 3.11 — for analytics pipeline  
-- **Stockfish 16** — `sudo apt install stockfish` (or set `STOCKFISH_PATH`)  
+- **Stockfish 16** — `sudo apt install stockfish=16-1build1` on Ubuntu 24.04 (or set `STOCKFISH_PATH`)  
 - **Lichess OAuth token** — free at https://lichess.org/account/oauth/token  
-- **Gemini API key** (optional) — set `GEMINI_API_KEY` in `.env` (for AI-generated findings)
-- **Groq API key** (optional) — set `GROQ_API_KEY` in `.env` (for fast LLM inference)
 
 ---
 
@@ -219,11 +207,13 @@ flowchart TB
 ```
 fetcher/              ← Rust binary (Lichess Explorer → JSON)
 src/
+  data_quality.py     ← which months may be analysed → month_quality.csv
   ingest.py           ← consolidated raw JSON → openings_ts.csv
   select_openings.py  ← per-ECO tier classification → openings_catalog.csv
   timeseries.py       ← ARIMA (Tier 1) + Holt-Winters (Tier 2) forecasting
   expected_score.py   ← human expected score, engine reference score, schema version
   engine_delta.py     ← human expected score minus engine reference score
+  explanations.py     ← analysis text of an opening, from its record
   report.py           ← findings/findings.md + findings/findings.json
   visualizer.py       ← multi-page static site generator
   assets/
@@ -237,7 +227,8 @@ scripts/
   migrate_raw.py            ← legacy raw format migration helper
 data/
   raw/                ← grouped ECO JSON files at raw/{A-E}/{ECO}.json (gitignored)
-  processed/          ← openings_ts.csv
+  processed/          ← openings_ts.csv, month_quality.csv
+  reference/          ← all rated Lichess games per month, for the quality checks
   openings_catalog.csv ← ECO tier flags (is_tracked_core, model_tier, …)
   opening_lines.json  ← curated canonical lines per ECO for interactive board playback
   selection_flags.csv ← per-ECO coverage/tier diagnostics
@@ -255,7 +246,6 @@ data/
 findings/
   findings.md         ← narrative findings report
   findings.json       ← structured findings payload
-  narratives.json     ← per-opening generated narrative cache
 openings.json         ← seed opening definitions (legacy bootstrap input)
 main.py               ← pipeline orchestrator
 ```

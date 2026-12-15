@@ -42,6 +42,8 @@ openings_catalog.csv  (498 ECO codes, tier flags)
   data/raw/{ECO}.json          ← one consolidated file per ECO
     { "months": [...], "_meta": { "skipped_months": [...] } }
         │
+        ├──▶ [src/data_quality.py]  status per month ──────▶  data/processed/month_quality.csv
+        │       every stage below except ingest uses accepted months only
         ▼
   [src/ingest.py]  ── normalized DataFrame ──────────────▶  data/processed/openings_ts.csv
         │
@@ -63,10 +65,9 @@ openings_catalog.csv  (498 ECO codes, tier flags)
         │       → data/output/engine_delta.csv
         │
         ├──▶ [src/report.py]
-        │       Groq API (llama-3.1-8b-instant) or templated fallback
+        │       summary and findings by fixed rules
         │       → findings/findings.md
         │       → findings/findings.json
-        │       → findings/narratives.json  (per-ECO narrative, merged incrementally)
         │
         └──▶ [src/visualizer.py] (compatibility facade)
           delegates to src/dashboard/* package
@@ -100,7 +101,10 @@ opencast/
 │   ├── raw/                   ← one consolidated JSON per ECO (gitignored)
 │   │                             { months: [...], _meta: { skipped_months: [...] } }
 │   ├── processed/
-│   │   └── openings_ts.csv    ← (month, eco, opening_name, rating, white, draws, black, total)
+│   │   ├── openings_ts.csv    ← (month, eco, opening_name, rating, white, draws, black, total)
+│   │   └── month_quality.csv  ← status of every month (see "Data-quality contract")
+│   ├── reference/
+│   │   └── lichess_rated_games.csv ← all rated games per month, from database.lichess.org
 │   ├── openings_catalog.csv   ← 498 ECO codes, tier flags, bootstrap tracking fields
 │   ├── selection_flags.csv    ← per-ECO coverage/tier diagnostics
 │   └── output/
@@ -118,17 +122,18 @@ opencast/
 │
 ├── findings/
 │   ├── findings.md            ← narrative findings report (auto-generated)
-│   └── findings.json          ← structured findings payload (Groq or templated)
-│   └── narratives.json        ← per-ECO narrative text (merged incrementally)
+│   └── findings.json          ← structured findings payload
 │
 ├── src/
 │   ├── __init__.py
+│   ├── data_quality.py        ← which months may be used → month_quality.csv
 │   ├── ingest.py              ← consolidated raw JSON → openings_ts.csv
 │   ├── move_stats.py          ← per-move monthly analytics → move_stats.csv
 │   ├── select_openings.py     ← per-ECO tier classification → openings_catalog.csv
 │   ├── timeseries.py          ← model-selected forecasting + break detection
 │   ├── engine_delta.py        ← Stockfish eval → delta computation (Tier 1 only)
-│   ├── report.py              ← Groq LLM → findings.md + findings.json + narratives.json
+│   ├── explanations.py        ← analysis text of an opening, from its record
+│   ├── report.py              ← findings.md + findings.json
 │   ├── visualizer.py          ← public compatibility facade for dashboard generation
 │   ├── dashboard/
 │   │   ├── __init__.py
@@ -235,6 +240,39 @@ month | eco | opening_name | rating_bracket | white | draws | black | total | wh
 - Compute `white_win_rate = white / (white + draws + black)`
 - Drop rows where `total < 500` — statistically unreliable months
 - Flag months where `total < 2000` with a `low_confidence` boolean column
+
+---
+
+### Data-quality contract
+
+This section is the authority for which months may be used. The rules are implemented once, in `src/data_quality.py`, which reads `data/raw/` and writes `data/processed/month_quality.csv`. Run it with `python -m src.data_quality`. Add `--refresh-totals` to download the public totals first, which needs no token.
+
+Every closed calendar month from the first stored one has exactly one status. Statuses belong to a month of the whole dataset, not to a single opening, because the failures seen so far hit all openings at once.
+
+| Status | Rule, checked in this order |
+|---|---|
+| `missing` | No valid answer is stored. |
+| `suspected_partial` | Fewer than 95% of the tracked openings have a valid answer, or the month's volume is below 90% of the usual volume, either in total or for the median opening. |
+| `unverified` | Nothing looks wrong, but a check is open: no public total for the month, volume above 115% of the usual volume, or collected less than 28 days after the month ended. |
+| `accepted` | All checks passed. |
+
+**Only accepted months are used** for opening tiers, trends, structural breaks, forecasts, model evaluation, pooled human scores, long-tail statistics and 12-month move changes. Every one of these stages gets its rows through `accepted_only()`. The other months stay in `data/raw/` and `openings_ts.csv`. Nothing is deleted because of its status, and a month can be accepted later, after it was fetched again.
+
+**Usual volume.** The volume of a month is the number of stored games divided by all rated Lichess games of that month (`data/reference/lichess_rated_games.csv`, from database.lichess.org). It is compared with the median of the previous 12 accepted months. Until 6 accepted months exist, it is compared with the first 12 stored months. Partial months never enter the comparison, so they cannot lower the standard for later ones.
+
+This ratio is an indicator and not a share of games that were collected. The stored games are one rating group and one time control, while the public total covers all of them. Only some openings are tracked, and they overlap: a game in B90 is also counted in B20, and C20/C30 and D70/D80 are the same positions. The ratio therefore only works against its own history, and it is never the only evidence. A normal ratio does not lead to acceptance when openings are missing or the month was collected too early.
+
+**Evidence for the limits.** Over January 2023 to March 2026 the total stayed between 0.94 and 1.05 of the usual volume and the median opening between 0.95 and 1.05. April and May 2026 are at 0.49 and 0.37, and 0.50 and 0.37. The limits sit in the empty space between those groups. April was collected within 8 days and May within 11 days after the month ended, and a request for June 10 days after it ended returned no games at all.
+
+**Collection date.** The fetcher records when each answer was received and last checked, and a month is judged by the opening with the oldest date. Data stored before these records existed is not discarded. It is judged by the same checks, with 2026-04-28, the date of the first commit, as the earliest possible collection date. The `basis` column says which case applies (`legacy`, `recorded` or `mixed`). By this rule January 2023 to March 2026 are accepted.
+
+**Gaps.** An excluded or missing month stays a gap. It is neither closed up nor filled. Slopes, structural breaks, streaks, rolling means and the 12-month window use calendar months. ARIMA and Holt-Winters need a value for every month, so a series with a gap in between is forecast by its mean, with `forecast_quality = "low"` and `model_tier_override = "gaps_mean"`. This concerns 9 Tier 2 openings, whose gaps come from months under `min_monthly_games`.
+
+**Model choice.** `model_choice.json` and `interval_calibration.json` were made on 8 May 2026 and included the partial April. They were kept. A new evaluation on accepted months changes no model under the rule used at that time, moves 21 of 271 confidence labels by one step and the interval widths by about 1% at most. Running `src/model_selection.py` again would also apply a rule that was changed two days after the files were made. It would move 202 Tier 1 openings from Holt-Winters to the naive forecast, although Holt-Winters has the lower error for 201 of the 216. That is a decision about forecasting and not about data quality, so it needs its own review.
+
+**What is published.** Three things are kept apart: `latest_observed_month` (the newest month with games), `latest_accepted_month` (the newest month used) and `data_completeness` (the status of the newest observed month).
+
+**Limits.** A loss of less than about 10% is not detected. A lasting change in how many games are played at this rating and time control, compared with Lichess as a whole, would look like partial data and needs a person to review the limits. A month that was collected early can pass only after it has been fetched again.
 
 ---
 
@@ -352,7 +390,9 @@ OUTPUT : data/output/engine_delta.csv (columns in SCHEMAS.md)
 
 **Tier filtering:** Only evaluates ECOs with `model_tier == 1`.
 
-**Stockfish interface:** UCI subprocess via `python-stockfish` wrapper, depth 20, hash 256MB, `turn_perspective=False`. The wrapper's default reports scores for the side to move, so this argument is required. The engine version is written to the `engine` column because results depend on it.
+**Stockfish interface:** UCI subprocess via `python-stockfish` wrapper, depth 20, hash 256MB, `turn_perspective=False`. The wrapper's default reports scores for the side to move, so this argument is required.
+
+**Engine version:** Stockfish 16, the package `stockfish=16-1build1` of Ubuntu 24.04. The stage stops with any other major version, because another version changes every evaluation. `STOCKFISH_PATH` selects the binary. Otherwise the packaged one is used, and only then the one on `PATH`. Version, depth, hash and threads are written to the `engine` column. An upgrade means changing `STOCKFISH_VERSION` in its own pull request, with a comparison of old and new scores.
 
 ---
 
@@ -366,7 +406,7 @@ All values are from White's side.
 |---|---|---|
 | `engine_cp` | engine | Stockfish centipawns, positive when White is better, whoever is to move. A forced mate is stored as 10000 or -10000. |
 | `engine_reference_score` | derived, heuristic | `1 / (1 + exp(-0.00368208 * cp))`, with `cp` limited to plus or minus 1000. |
-| `human_win_rate`, `human_draw_rate`, `human_loss_rate` | observed | White's results divided by games, pooled over all tracked months. |
+| `human_win_rate`, `human_draw_rate`, `human_loss_rate` | observed | White's results divided by games, pooled over all accepted months. |
 | `human_expected_score` | observed | `(wins + 0.5 * draws) / games`, pooled the same way, so a month counts in proportion to its games. |
 | `delta` | comparison | `human_expected_score - engine_reference_score`, stored as a fraction. 0.01 is one percentage point. |
 
@@ -374,7 +414,7 @@ All values are from White's side.
 
 **Labels.** Above +0.04 the human score is "above the engine reference", below -0.04 it is "below", and otherwise it is "close to" it. The labels describe the gap and do not explain it.
 
-**Missing data.** An opening without human games has no row in the CSV and `null` in the dashboard JSON. Months under `min_monthly_games` are left out before pooling. `latest_observed_month` is the newest month with games in `openings_ts.csv`, never a month from the forecast output. A single opening can end earlier, so trend statements are dated by that opening's own series. It is not a statement about completeness, which is published separately as `data_completeness: "unverified"` because no stage checks it yet. April and May 2026, for example, hold about half and a third of the usual number of games.
+**Missing data.** An opening without human games has no row in the CSV and `null` in the dashboard JSON. Months under `min_monthly_games` are left out before pooling. Only accepted months are pooled, see "Data-quality contract". A single opening can end earlier than the dataset, so trend statements are dated by that opening's own series.
 
 **Where the curve comes from.** It is the Lichess winning-chances curve. [lichess-org/lila pull request 11148](https://github.com/lichess-org/lila/pull/11148) (July 2022) states that the coefficient was fitted with `scipy.optimize.curve_fit` on 75,000 positions from rapid games rated 2300 and above. The limit of 1000 centipawns is also Lichess's.
 
@@ -392,41 +432,41 @@ All values are from White's side.
 
 **Decision: Lichess curve, not Stockfish's own win/draw/loss estimate.** `UCI_ShowWDL` describes engine play. For these positions it expects draws in 92% of games on average, while the observed share is 5.6%, and it would put the Old Benoni (A44) 41 pp below the reference. The earlier `exp(-cp/400)` curve had no documented source, and the chart drew a third curve, `10^(-cp/400)`.
 
-**Decision: version 2.0.0 without a transition period.** In version 1, `delta` was an unweighted win rate that ignored draws, minus a curve applied to the side to move's centipawn score, so the engine input had the wrong sign whenever Black was to move. Keeping both meanings under similar names would invite mixing them. `p_engine` and `human_win_rate_2000` are gone, every artifact carries `schema_version`, and `engine_delta.csv` files and narratives from another version are refused or withheld. Deltas from the two versions must not be compared.
+**Decision: version 2.0.0 without a transition period.** In version 1, `delta` was an unweighted win rate that ignored draws, minus a curve applied to the side to move's centipawn score, so the engine input had the wrong sign whenever Black was to move. Keeping both meanings under similar names would invite mixing them. `p_engine` and `human_win_rate_2000` are gone, every artifact carries `schema_version`, and `engine_delta.csv` files and findings from another version are refused or withheld. Deltas from the two versions must not be compared.
 
 ---
 
-### `src/report.py` — Python (Groq-powered)
+### `src/explanations.py` — Python
 
-**Responsibility:** Generate findings.md, findings.json, and narratives.json using
-Groq's `llama-3.1-8b-instant` model, with a templated fallback when the API is unavailable.
+**Responsibility:** The analysis text on every opening page. `explain(record)` turns one record of `openings_data.json` into a few sentences by fixed rules: results with games and period, trend, forecast with its range and confidence, gap to the engine reference, and games that are stored but not used. A part without data is left out or named as missing.
+
+The same record always gives the same text, and every number in it is a field of that record. No network, key, clock or random number is involved. The text states what was observed and keeps to "Engine-human comparison contract": it gives no causes and no advice, and says nothing about difficulty or quality of play.
+
+**Decision: no language model.** Until December 2026 `report.py` could ask Groq for texts, while the workflow passed a Gemini key, so no text had been written since May. That path was removed instead of repaired. Its output could not be checked against the rules above, and it was the only reason for a key in the report stage. Generated text can come back later as a separate, optional step that never replaces these sentences.
+
+---
+
+### `src/report.py` — Python
+
+**Responsibility:** Write findings.md and findings.json by fixed rules.
 
 **Interface:**
 ```
 INPUT  : data/output/forecasts.csv
          data/output/engine_delta.csv
+         data/processed/openings_ts.csv, month_quality.csv  (recency and status)
 OUTPUT : findings/findings.md
          findings/findings.json
-         findings/narratives.json  (per-ECO, merged incrementally)
 ```
-
-**Groq model:** `llama-3.1-8b-instant`
-- RPM: 30, RPD: 14,400
-- TPM: 6,000, TPD: 500,000
-
-**Rate-limit strategy:**
-- Call 1: Main `findings.json` with condensed data (top-5/bottom-5 delta + forecast summary)
-- Calls 2+: Per-opening narratives in batches of `NARRATIVE_BATCH_SIZE=8` openings
-- 22-second sleep between narrative batches to stay within 6K TPM
-- Exponential backoff on 429 errors (up to 3 retries)
 
 **`findings.json` schema:**
 ```json
 {
-  "schema_version": "2.0.0",
+  "schema_version": "2.1.0",
   "generated_at": "YYYY-MM-DD",
   "latest_observed_month": "YYYY-MM",
-  "data_completeness": "unverified",
+  "latest_accepted_month": "YYYY-MM",
+  "data_completeness": "accepted | suspected_partial | unverified",
   "headline": "...",
   "panels": {
     "forecast": { "insight": "...", "highlight_ecos": ["ECO1"] },
@@ -436,13 +476,7 @@ OUTPUT : findings/findings.md
 }
 ```
 
-**`narratives.json` contract (per-opening, used by visualizer):**
-```json
-{ "schema_version": "2.0.0", "generated_at": "...", "latest_observed_month": "...", "data_completeness": "unverified",
-  "per_opening": { "B20": "narrative text ...", ... } }
-```
-Narratives and findings quote deltas. The dashboard ignores either file without the current `schema_version`. The opening page does the same in the browser: it hides the engine box and the analysis text when the record has another version, and the engine box when a number is missing. Records also carry `p_engine: null`, so that a 1.x page still in a browser cache hides its engine box. The report stage replaces an outdated `narratives.json` with an empty one. An opening without an engine comparison is passed to the prompt as `null`, never as a zero gap.
-
+Findings quote deltas, so the dashboard ignores the file without the current `schema_version`. The opening page does the same in the browser: it hides the engine box and the analysis text when the record has another major version, and the engine box when a number is missing. Records also carry `p_engine: null`, so that a 1.x page still in a browser cache hides its engine box.
 ---
 
 ### `src/visualizer.py` + `src/dashboard/*` — Python
@@ -456,7 +490,6 @@ INPUT  : data/output/forecasts.csv
          data/output/engine_delta.csv
          data/openings_catalog.csv
          findings/findings.json          (optional; graceful degradation if absent)
-         findings/narratives.json        (optional)
 OUTPUT : data/output/dashboard/
 ```
 
@@ -467,7 +500,7 @@ OUTPUT : data/output/dashboard/
 | `index.html` | Overview: headline insights from findings.json + 3 Plotly panels |
 | `openings.html` | Searchable/sortable/filterable table of all openings |
 | `families.html` | ECO family summary (A–E) with avg win rate |
-| `opening.html` | Per-opening detail: Plotly forecast, engine box, AI narrative (?eco=B20) |
+| `opening.html` | Per-opening detail: Plotly forecast, engine box, analysis text (?eco=B20) |
 | `assets/shared.css` | Design tokens, nav, table, widget component styles |
 | `assets/nav.js` | Active-link highlight script |
 | `assets/opening.js` | Per-opening interactive view logic |
@@ -545,7 +578,6 @@ plotly
 stockfish
 python-chess
 scipy
-groq
 python-dotenv
 ```
 
@@ -563,5 +595,4 @@ python-dotenv
 | Opening catalogue coverage | openings_catalog.csv drives all pipeline stages; openings absent from it are silently ignored |
 | Engine delta CI budget | Total Stockfish evaluation must complete in < 5 min; warning logged if exceeded |
 | Timeseries per-ECO budget | Each ECO must complete in < 60s; warning logged if exceeded |
-| Groq TPM limit (6K/min) | Per-opening narrative batches of 8, 22s sleep between batches |
 | GitHub Pages root path | deploy.yml uploads `data/output/dashboard/`; `index.html` is the Pages entry point |

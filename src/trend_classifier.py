@@ -11,7 +11,8 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
-from scipy import stats
+
+from .month_window import month_index
 
 
 # Per-month slope magnitude below which the series is called "stable".
@@ -31,6 +32,7 @@ class TrendSignal:
     sustained_months: int    # consecutive tail months in the dominant direction
     recent_volatility: float # std dev of the last 6 months of win-rate
     confidence: str          # "high" | "medium" | "low"
+    since: str | None = None # first month (YYYY-MM) of the window, None when there is too little data
 
 
 def classify_trend(
@@ -38,6 +40,8 @@ def classify_trend(
     series: pd.Series,
     structural_breaks: pd.Series | None = None,
     min_r2: float = _DEFAULT_MIN_R2,
+    *,
+    months,
 ) -> TrendSignal:
     """Return a TrendSignal for a win-rate time series.
 
@@ -47,46 +51,44 @@ def classify_trend(
         ECO code (used only to label the returned dataclass).
     series:
         Pandas Series of white win-rate values, ordered oldest-to-newest.
-        Index is ignored; position is used as the time axis.
+        Index is ignored; *months* is the time axis.
     structural_breaks:
         Optional boolean Series aligned to *series* (same length, same order).
         If any break exists for the ECO, classification is computed on the
         post-break regime only (last break onward).
-        If no break exists, classification uses the last min(12, len(series))
-        points to reflect recent regime behavior.
+        If no break exists, classification uses the last 12 calendar months to
+        reflect recent regime behavior.
     min_r2:
         Minimum R² required before asserting a non-stable direction.
+    months:
+        Month of each value (YYYY-MM...). Left-out months keep their distance.
     """
     _zero = TrendSignal(eco, "stable", 0.0, 0.0, 0, 0.0, "low")
 
-    series_clean = series.dropna().astype(float).reset_index(drop=True)
+    valid_mask = series.notna().to_numpy(dtype=bool)
+    series_clean = series[valid_mask].astype(float).reset_index(drop=True)
     if len(series_clean) < 3:
         return _zero
+    position = month_index(months)[valid_mask]
 
     # Classification window:
     # - with break(s): post-last-break window
-    # - without break: most recent 12 months (or fewer if shorter history)
-    y_window: np.ndarray
+    # - without break: most recent 12 calendar months
+    in_window = position > position[-1] - 12
     used_break_window = False
     if structural_breaks is not None and len(structural_breaks) == len(series):
-        valid_mask = np.asarray(series.notna().reset_index(drop=True).values, dtype=bool)
-        break_values = np.asarray(structural_breaks.reset_index(drop=True).values, dtype=bool)
-        breaks_aligned = break_values[valid_mask]
+        breaks_aligned = np.asarray(structural_breaks.values, dtype=bool)[valid_mask]
         break_positions = np.where(breaks_aligned)[0]
         if len(break_positions) > 0:
-            cut = int(break_positions[-1])
-            y_window = series_clean.iloc[cut:].to_numpy(dtype=float)
+            in_window = np.arange(len(position)) >= break_positions[-1]
             used_break_window = True
-        else:
-            y_window = series_clean.iloc[-min(12, len(series_clean)):].to_numpy(dtype=float)
-    else:
-        y_window = series_clean.iloc[-min(12, len(series_clean)):].to_numpy(dtype=float)
 
+    y_window = series_clean.to_numpy(dtype=float)[in_window]
     if len(y_window) < 3:
         return _zero
 
     # ── OLS regression ───────────────────────────────────────────────────────
-    x = np.arange(len(y_window), dtype=float)
+    x = (position[in_window] - position[in_window][0]).astype(float)
     slope, intercept = np.polyfit(x, y_window, 1)
     y_hat = slope * x + intercept
     ss_res = float(np.sum((y_window - y_hat) ** 2))
@@ -99,10 +101,11 @@ def classify_trend(
     # implied by the slope.  Computed over the last 6 month-to-month diffs.
     tail = y_window[-7:] if len(y_window) >= 7 else y_window
     diffs = np.diff(tail)
+    steps = np.diff(x[-len(tail):])
     dominant = "rising" if slope > 0 else "falling"
     streak = 0
-    for d in reversed(diffs):
-        if (dominant == "rising" and d > 0) or (dominant == "falling" and d < 0):
+    for d, step in zip(reversed(diffs), reversed(steps)):
+        if step == 1 and ((dominant == "rising" and d > 0) or (dominant == "falling" and d < 0)):
             streak += 1
         else:
             break
@@ -135,4 +138,5 @@ def classify_trend(
         sustained_months=streak if direction != "stable" else 0,
         recent_volatility=recent_volatility,
         confidence=confidence,
+        since=[str(m)[:7] for m, ok in zip(months, valid_mask) if ok][int(np.argmax(in_window))],
     )

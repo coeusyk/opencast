@@ -14,7 +14,8 @@ from statsmodels.tsa.holtwinters import ExponentialSmoothing
 
 import pmdarima as pm
 
-from .month_window import filter_dataframe_to_tracked_window
+from .data_quality import accepted_only
+from .month_window import filter_dataframe_to_tracked_window, has_gaps, month_index, monthly
 
 warnings.filterwarnings("ignore")
 
@@ -59,10 +60,9 @@ MAX_TIER1_OPENINGS = 300  # soft cap — logs a warning when exceeded
 HARD_CAP_TIER1 = 300      # hard cap — covers all data-bearing ECOs
 
 
-def _chow_test(y: np.ndarray, bp: int) -> tuple:
-    """Chow structural break test at index bp. Returns (F-stat, p-value)."""
+def _chow_test(y: np.ndarray, bp: int, t: np.ndarray) -> tuple:
+    """Chow structural break test at index bp, with t as the month of each value. Returns (F-stat, p-value)."""
     n = len(y)
-    t = np.arange(n, dtype=float)
     X = sm.add_constant(t)
     rss_full = sm.OLS(y, X).fit().ssr
 
@@ -86,8 +86,10 @@ def _detect_breaks(y: np.ndarray, months: list, alpha: float = 0.01) -> set:
     """Return the month of the single most significant Chow break, if p < alpha."""
     best_bp: int | None = None
     best_p = 1.0
+    position = month_index(months)
+    t = (position - position[0]).astype(float)
     for bp in range(6, len(y) - 6):
-        _, p = _chow_test(y, bp)
+        _, p = _chow_test(y, bp, t)
         if p < best_p:
             best_p = p
             best_bp = bp
@@ -106,10 +108,10 @@ def _run_descriptive_stats(eco: str, grp: pd.DataFrame) -> dict:
     mean_win_rate  = float(np.mean(y))
     std_win_rate   = float(np.std(y, ddof=1)) if len(y) > 1 else 0.0
 
-    ma3_series = pd.Series(y).rolling(3, min_periods=1).mean().values
+    ma3_series = monthly(months, y).rolling(3, min_periods=1).mean().values
     ma3 = float(ma3_series[-1])
 
-    if len(ma3_series) >= 4:
+    if len(ma3_series) >= 4 and not np.isnan(ma3_series[-4]):
         diff = float(ma3_series[-1]) - float(ma3_series[-4])
         if diff > 0.005:
             trend_direction = "up"
@@ -234,11 +236,8 @@ def _apply_interval_calibration(
     return adjusted
 
 
-def run_timeseries(df: pd.DataFrame | None = None) -> pd.DataFrame:
-    if df is None:
-        df = pd.read_csv(PROCESSED_CSV)
-    else:
-        df = df.copy()
+def run_timeseries() -> pd.DataFrame:
+    df = accepted_only(pd.read_csv(PROCESSED_CSV))
 
     missing_input = REQUIRED_INPUT_COLUMNS - set(df.columns)
     if missing_input:
@@ -304,9 +303,12 @@ def run_timeseries(df: pd.DataFrame | None = None) -> pd.DataFrame:
         eco_key = str(eco)
         choice = model_choice.get(eco_key, {})
         recommended_model = str(choice.get("model", "arima"))
-        model_name_used = recommended_model
         forecast_quality = str(choice.get("confidence", "medium"))
         model_tier_override = ""
+        if has_gaps(months):
+            # ARIMA and Holt-Winters need a value for every month. The mean does not.
+            recommended_model, forecast_quality, model_tier_override = "mean", "low", "gaps_mean"
+        model_name_used = recommended_model
 
         if recommended_model == "mean":
             # Use mean model.
@@ -462,8 +464,11 @@ def run_timeseries(df: pd.DataFrame | None = None) -> pd.DataFrame:
         eco_key = str(eco)
         choice = model_choice.get(eco_key, {})
         recommended_model = str(choice.get("model", "holt_winters"))
-        model_name_used = recommended_model
         forecast_quality = str(choice.get("confidence", "medium"))
+        model_tier_override = ""
+        if has_gaps(months):
+            recommended_model, forecast_quality, model_tier_override = "mean", "low", "gaps_mean"
+        model_name_used = recommended_model
 
         if recommended_model == "naive":
             # Use naive (last-value) model.
@@ -515,7 +520,7 @@ def run_timeseries(df: pd.DataFrame | None = None) -> pd.DataFrame:
                 "structural_break": False,
                 "model_tier": 2,
                 "forecast_quality": forecast_quality,
-                "model_tier_override": "",
+                "model_tier_override": model_tier_override,
                 "model_name": model_name_used,
             })
 
@@ -533,7 +538,7 @@ def run_timeseries(df: pd.DataFrame | None = None) -> pd.DataFrame:
                 "structural_break": False,
                 "model_tier": 2,
                 "forecast_quality": forecast_quality,
-                "model_tier_override": "",
+                "model_tier_override": model_tier_override,
                 "model_name": model_name_used,
             })
 
