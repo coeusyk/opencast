@@ -383,16 +383,16 @@ All values are from White's side.
 - The same pull request notes that the fitted coefficient moves towards 0.002 as ratings fall. The curve is therefore probably too steep for this population, which makes gaps look larger for positions the engine scores far from zero.
 - Stockfish has changed the scale of its centipawns since 2022, so the engine version matters as well.
 
-**What delta can and cannot support.** Measured on the 216 Tier-1 openings in December 2026:
+**What delta can and cannot support.** Measured in December 2026 on the 216 openings in `engine_delta.csv`, except the engine comparison, which used two separate runs at depth 20:
 - Human expected score hardly follows the engine score in these positions (correlation -0.16), and the engine term alone explains 63% of the variance in delta. A large gap mostly means that the engine has a strong opinion.
-- The order of openings is robust to the slope of the curve (rank correlation of at least 0.98 with the two slopes used before). The size of the gaps is not: the mean moves between -0.2 and -2.9 pp.
+- The order of openings hardly depends on the slope of the curve (rank correlation of at least 0.98 with each of the two slopes used before). The size of the gaps does: the mean delta is -0.03 pp with `exp(-cp/400)`, -0.97 pp with the Lichess curve and -2.60 pp with `10^(-cp/400)`.
 - Stockfish 16 and 18 differ by a median of 0.55 pp and by up to 3.6 pp.
 - Sampling error is small (median standard error 0.10 pp). An error bar based on it alone would suggest far too much precision.
 - Delta does not measure difficulty, practicality or misplay. OpenCast has no definition of practicality yet, and nothing may be published under that name until it has one.
 
 **Decision: Lichess curve, not Stockfish's own win/draw/loss estimate.** `UCI_ShowWDL` describes engine play. For these positions it expects draws in 92% of games on average, while the observed share is 5.6%, and it would put the Old Benoni (A44) 41 pp below the reference. The earlier `exp(-cp/400)` curve had no documented source, and the chart drew a third curve, `10^(-cp/400)`.
 
-**Decision: version 2.0.0 without a transition period.** In version 1, `delta` was an unweighted win rate that ignored draws, minus a curve applied to the side to move's score, so its sign was wrong whenever Black was to move. Keeping both meanings under similar names would invite mixing them. `p_engine` and `human_win_rate_2000` are gone, every artifact carries `schema_version`, and `engine_delta.csv` files and narratives from another version are refused or withheld. Deltas from the two versions must not be compared.
+**Decision: version 2.0.0 without a transition period.** In version 1, `delta` was an unweighted win rate that ignored draws, minus a curve applied to the side to move's centipawn score, so the engine input had the wrong sign whenever Black was to move. Keeping both meanings under similar names would invite mixing them. `p_engine` and `human_win_rate_2000` are gone, every artifact carries `schema_version`, and `engine_delta.csv` files and narratives from another version are refused or withheld. Deltas from the two versions must not be compared.
 
 ---
 
@@ -441,7 +441,7 @@ OUTPUT : findings/findings.md
 { "schema_version": "2.0.0", "generated_at": "...", "latest_observed_month": "...", "data_completeness": "unverified",
   "per_opening": { "B20": "narrative text ...", ... } }
 ```
-Narratives quote deltas. A file without the current `schema_version` is not shown and not merged into new output.
+Narratives and findings quote deltas. The dashboard ignores either file without the current `schema_version`, and the report stage replaces an outdated `narratives.json` with an empty one. An opening without an engine comparison is passed to the prompt as `null`, never as a zero gap.
 
 ---
 

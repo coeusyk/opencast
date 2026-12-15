@@ -1,10 +1,13 @@
 """The dashboard shows what the pipeline computed, under the names opencast-spec.yaml documents."""
+import json
 from pathlib import Path
 
 import pandas as pd
 import pytest
 import yaml
+from jsonschema import Draft202012Validator
 
+from src.dashboard import data_access
 from src.dashboard.charts import _build_panel2_figure, _build_panel3_figure
 from src.dashboard.data_access import _serialize_openings_data
 from src.dashboard.pages.engine import render_engine
@@ -64,10 +67,19 @@ def test_charts_plot_human_expected_score():
 def test_opening_records_match_the_spec():
     assert SPEC["info"]["version"] == SCHEMA_VERSION
     record_spec = SPEC["components"]["schemas"]["OpeningRecord"]
+    validator = Draft202012Validator({"$ref": "#/components/schemas/OpeningRecord", **SPEC})
     for eco, record in _serialize().items():
-        assert set(record_spec["required"]) <= set(record), eco
+        assert [f"{eco}.{e.json_path}: {e.message}" for e in validator.iter_errors(record)] == []
         assert set(record) <= set(record_spec["properties"]), eco
-        assert record["schema_version"] == SCHEMA_VERSION
+
+
+def test_findings_from_another_schema_version_are_ignored(tmp_path, monkeypatch):
+    path = tmp_path / "findings.json"
+    monkeypatch.setattr(data_access, "FINDINGS_JSON", str(path))
+    path.write_text(json.dumps({"month": "2026-07", "panels": {}}), encoding="utf-8")
+    assert data_access._load_findings_json() is None
+    path.write_text(json.dumps({"schema_version": SCHEMA_VERSION, "panels": {}}), encoding="utf-8")
+    assert data_access._load_findings_json() is not None
 
 
 def test_engine_fields_are_null_without_a_comparison():
@@ -106,7 +118,7 @@ def test_latest_observed_month_is_not_presented_as_complete():
 
 @pytest.mark.parametrize("claim", [
     "outperform", "underperform", "overperform", "misplayed", "theory-heavy", "Theory-dependent",
-    "practical play favoured", "win probability", "Engine Advantage",
+    "practical play", "win probability", "Engine Advantage",
 ])
 def test_pages_do_not_make_unsupported_claims(claim):
     for name, html in _pages().items():

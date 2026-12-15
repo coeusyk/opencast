@@ -62,9 +62,11 @@ def _safe_read_forecasts() -> pd.DataFrame:
 
 
 def _load_findings_json() -> dict | None:
+    """Load findings, ignoring files whose text describes another version of delta."""
     try:
         with open(FINDINGS_JSON, encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+        return data if data.get("schema_version") == SCHEMA_VERSION else None
     except Exception:
         return None
 

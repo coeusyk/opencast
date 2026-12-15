@@ -92,13 +92,13 @@ def _groq_call(client, prompt: str, max_tokens: int = 1500) -> str | None:
     return None
 
 
-def _template_finding(row: pd.Series, trend: str) -> str:
-    """Templated finding for one row of engine_delta.csv."""
+def _template_finding(row: pd.Series, trend: str, latest_month: str) -> str:
+    """Templated finding for one row of engine_delta.csv. The trend is fitted to observed months."""
     return (
         f"White's observed expected score is {row['human_expected_score'] * 100:.1f}%, against an engine "
         f"reference score of {row['engine_reference_score'] * 100:.1f}%, a gap of {row['delta'] * 100:+.2f} pp. "
         f"The {row['interpretation']}. "
-        f"The selected forecast model projects a {trend} trend over the next three months."
+        f"Observed results show a {trend} win-rate trend up to {latest_month}."
     )
 
 
@@ -167,8 +167,8 @@ def _build_templated_findings_json(
         "panels": {
             "forecast": {
                 "insight": (
-                    f"Forecast directions suggest mixed momentum across openings, with {len(rising)} rising and "
-                    f"{len(falling)} falling trajectories in the next horizon. The strongest signals are best read "
+                    f"Observed win rates show mixed momentum across openings, with {len(rising)} rising and "
+                    f"{len(falling)} falling trends. Forecasts are best read "
                     "alongside uncertainty bands to separate stable trends from short-term noise."
                 ),
                 "highlight_ecos": list(dict.fromkeys(highlight_ecos))[:4],
@@ -356,14 +356,14 @@ def run_report() -> None:
     )
     if steep_eco:
         summary += (
-            f" The steepest forecast trend belongs to **{steep_name + ' ' if steep_name and steep_name != steep_eco else ''}({steep_eco})**, "
-            f"whose win rate is projected to be {steep_dir} most sharply over the next three months."
+            f" The steepest win-rate trend in the observed months belongs to "
+            f"**{steep_name + ' ' if steep_name and steep_name != steep_eco else ''}({steep_eco})**, which is {steep_dir}."
         )
 
     # ── Per-opening findings ─────────────────────────────────────────────────
     findings: list[str] = []
     for _, row in delta_df.sort_values("delta", ascending=False).iterrows():
-        text = _template_finding(row, directions.get(row["eco"], "stable"))
+        text = _template_finding(row, directions.get(row["eco"], "stable"), latest_month)
         findings.append(f"### {row['eco']} — {row['opening_name']}\n\n{text}")
 
     # ── Build FINDINGS.md content ────────────────────────────────────────────
@@ -537,8 +537,9 @@ Instructions:
             batch_data = [
                 {
                     **r,
-                    "delta": delta_lookup.get(str(r["eco"]), (0.0,))[0],
-                    "interpretation": delta_lookup.get(str(r["eco"]), (0.0, "n/a"))[1],
+                    # None reaches the prompt as null: no comparison is not a zero gap.
+                    "delta": delta_lookup.get(str(r["eco"]), (None, None))[0],
+                    "interpretation": delta_lookup.get(str(r["eco"]), (None, None))[1],
                 }
                 for r in batch
             ]
@@ -562,7 +563,8 @@ RULES — apply to every opening, in order:
     - |delta| > 0.04: describe as a "major gap"
     - |delta| 0.02–0.04: describe as a "notable gap"
     - |delta| < 0.02: describe as a "minor gap"
-    - CRITICAL: never write that a trend is "rising" and simultaneously imply delta is negative without acknowledging the contradiction. If direction says "rising" but delta is negative, the win rate trend and the engine gap are telling different stories — say so.
+    - delta is null: there is no engine comparison for this opening. Do not mention the engine or a gap.
+    - The trend and the gap are independent. A rising win rate with a negative delta is not a contradiction.
 
 3. VOLATILITY (recent_volatility = std dev of last 6 months of win-rate):
     - recent_volatility > 0.005: mention the series is "noisy" or "highly variable month-to-month"
@@ -623,7 +625,8 @@ RULES — apply to every opening, in order:
         log.info("findings.json not written (Groq unavailable or validation failed).")
 
     # ── Write narratives.json (incremental merge) ─────────────────────────────
-    if new_per_opening:
+    # A file from another schema version is replaced even when there is nothing new to write.
+    if new_per_opening or "schema_version" not in existing_narratives:
         merged_per_opening = existing_narratives.get("per_opening", {}).copy()
         merged_per_opening.update(new_per_opening)  # new overrides old for same ECOs
         narratives_out = {

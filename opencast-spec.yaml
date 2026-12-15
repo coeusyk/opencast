@@ -64,9 +64,8 @@ components:
           enum: [A, B, C, D, E]
           description: Single letter derived from the first character of the ECO code.
         model_tier:
-          type: integer
-          enum: [1, 2, 3]
-          nullable: true
+          type: [integer, "null"]
+          enum: [1, 2, 3, null]
           description: >
             1 = ARIMA + engine delta (≥1 000 avg monthly games, ≥24 months);
             2 = Holt-Winters trend only (400–999 games);
@@ -83,8 +82,7 @@ components:
             $ref: '#/components/schemas/ActualPoint'
           description: Monthly observed win-rate data points, sorted ascending.
         latest_tracked_month:
-          type: string
-          nullable: true
+          type: [string, "null"]
           description: >
             Most recent month with observed win-rate data (YYYY-MM), from actuals.
             Observed does not mean complete: a recent month can hold only part of
@@ -105,56 +103,47 @@ components:
         # there are no human games). Everything is from White's side. Formulas,
         # provenance and limits: ARCHITECTURE.md, "Engine-human comparison contract".
         engine_cp:
-          type: integer
-          nullable: true
+          type: [integer, "null"]
           description: >
             Stockfish centipawn evaluation at depth 20. Positive = better for
             White, whoever is to move. A forced mate is 10000 or -10000.
         engine_reference_score:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: >
             Heuristic reference on a 0-1 score scale, derived from engine_cp with
             the Lichess winning-chances curve. Not observed, and not a prediction
             calibrated for 2000-rated blitz.
         human_win_rate:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: Observed share of games won by White, pooled over all tracked months.
         human_draw_rate:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: Observed share of drawn games, pooled the same way.
         human_loss_rate:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: Observed share of games lost by White, pooled the same way.
         human_expected_score:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: >
             Observed average score for White, (wins + 0.5 * draws) / games,
             pooled the same way.
         human_games:
-          type: integer
-          nullable: true
+          type: [integer, "null"]
           description: Number of games behind the human fields.
         delta:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: >
             human_expected_score - engine_reference_score, as a fraction
             (0.01 = 1 percentage point). Positive = the human score is above the
             reference. It does not measure difficulty, practicality or misplay.
         interpretation:
-          type: string
-          nullable: true
+          type: [string, "null"]
           description: >
             Neutral text label for delta, with a threshold of 4 percentage points
             (e.g. "human score is above the engine reference").
@@ -180,15 +169,13 @@ components:
 
         # Forecast quality (cleared to null for Tier-3)
         forecast_quality:
-          type: string
-          enum: [high, medium, low]
-          nullable: true
+          type: [string, "null"]
+          enum: [high, medium, low, null]
           description: >
             Model fit quality derived from residual diagnostics.
             Null for Tier-3 openings.
         model_name:
-          type: string
-          nullable: true
+          type: [string, "null"]
           description: Name of the selected forecast model (e.g. "ARIMA(1,1,0)").
 
         narrative:
@@ -205,29 +192,23 @@ components:
 
         # Tier-3 extras (present only when model_tier == 3)
         last_month:
-          type: string
-          nullable: true
+          type: [string, "null"]
           description: Most recent month with data (Tier-3 only).
         last_win_rate:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
         mean_win_rate:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
         std_win_rate:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
         ma3:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: 3-month moving average of win rate.
         months_available:
-          type: integer
-          nullable: true
+          type: [integer, "null"]
 
     # ──────────────────────────────────────────────────────────────────────
     ActualPoint:
@@ -255,19 +236,16 @@ components:
           type: string
           description: ISO date string (YYYY-MM-DD).
         value:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: Point forecast (0–1).
         lower:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: Lower confidence interval bound.
         upper:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: Upper confidence interval bound.
 
     # ──────────────────────────────────────────────────────────────────────
@@ -292,23 +270,20 @@ components:
           type: integer
           description: Number of games this move was played in the given month.
         white_win_rate:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: White win rate after this move (0–1).
         share_of_games:
           type: number
           format: float
           description: Fraction of games in this opening that chose this move.
         delta_share_12m:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: 12-month change in share_of_games (positive = growing popularity).
         delta_wr_12m:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: 12-month change in white_win_rate.
 
     # ──────────────────────────────────────────────────────────────────────
@@ -330,19 +305,16 @@ components:
           type: integer
           description: Number of distinct ECO codes tracked in this family.
         avg_wr:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: Mean win rate across openings in this family.
         min_wr:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: Minimum per-opening mean win rate.
         max_wr:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: Maximum per-opening mean win rate.
         tier_counts:
           type: object
@@ -365,22 +337,18 @@ components:
             falling:
               type: integer
         top_eco:
-          type: string
-          nullable: true
+          type: [string, "null"]
           description: ECO code of the opening with the largest absolute engine delta.
         top_name:
-          type: string
-          nullable: true
+          type: [string, "null"]
           description: Name of the top outlier opening.
         top_delta:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: Engine delta of the top outlier (signed).
         avg_delta:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: >
             Mean signed delta across family openings with non-null delta.
             Used for the ENGINE GAP chip colour threshold (±0.5 pp).

@@ -36,7 +36,7 @@ def run(tmp_path, monkeypatch):
         {"eco": eco, "opening_name": f"Opening {eco}", "month": f"2026-{m:02d}-01",
          "actual": 0.5 if m <= 5 else None, "forecast": 0.5 if m > 5 else None,
          "is_forecast": m > 5, "structural_break": False}
-        for eco in ("A00", "B00") for m in range(1, 9)
+        for eco in ("A00", "B00", "C00") for m in range(1, 9)  # C00 has no engine comparison
     ]).to_csv(tmp_path / "forecasts.csv", index=False)
     (tmp_path / "narratives.json").write_text(
         json.dumps({"per_opening": {"A00": "Old claim.", "B00": "Old claim."}}), encoding="utf-8")
@@ -81,6 +81,29 @@ def test_findings_make_no_unsupported_claims(run):
     for claim in ("outperform", "underperform", "misplayed", "theory-dependent", "win-probability", "practical",
                   "20 tracked"):
         assert claim not in text
+
+
+def test_trends_are_dated_by_the_data_and_not_by_the_run(run):
+    text = " ".join(run()[:2])
+    assert "stable win-rate trend up to 2026-05" in text
+    assert "next three months" not in text
+    assert "next horizon" not in text
+
+
+def test_missing_comparison_reaches_the_prompt_as_null(run):
+    client = _FakeGroq()
+    run(client)
+    records = client.prompts[1].split("Openings to analyse:")[1].split("RULES")[0]
+    by_eco = {r["eco"]: r for r in json.loads(records)}
+    assert by_eco["A00"]["delta"] == 0.06
+    assert by_eco["C00"]["delta"] is None
+    assert by_eco["C00"]["interpretation"] is None
+
+
+def test_old_narratives_are_cleared_without_a_provider(run):
+    narratives = json.loads(run()[2])
+    assert narratives["schema_version"] == SCHEMA_VERSION
+    assert narratives["per_opening"] == {}
 
 
 def test_old_narratives_are_not_merged_into_new_ones(run):

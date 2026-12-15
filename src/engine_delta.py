@@ -139,6 +139,8 @@ def run_engine_delta() -> pd.DataFrame:
             total_elapsed,
         )
 
+    if not rows:
+        raise RuntimeError("Engine delta: no openings could be compared; nothing written")
     df = pd.DataFrame(rows)
     df.to_csv(OUTPUT_CSV, index=False)
     print(f"\nEngine delta written \u2192 {OUTPUT_CSV}  ({len(df)} rows)")

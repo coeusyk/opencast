@@ -93,6 +93,12 @@ def test_opening_without_human_data_has_no_row(run):
     assert list(out.index) == ["A00"]
 
 
+def test_no_comparisons_at_all_stops_the_stage(run, tmp_path):
+    with pytest.raises(RuntimeError, match="no openings"):
+        run({"A00": "b2b4"}, {"B00": (1, 0, 1)}, {"A00": ("cp", 0)})
+    assert not (tmp_path / "out.csv").exists()
+
+
 def test_output_declares_its_version_and_engine(run):
     out = run({"A00": "b2b4"}, {"A00": (45, 10, 45)}, {"A00": ("cp", 0)})
     assert list(out.columns) == [

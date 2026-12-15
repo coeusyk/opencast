@@ -23,7 +23,7 @@ The engine-delta chart puts two different things side by side, both from White's
 
 Delta is the first minus the second, in percentage points. A delta of +4 pp means that White's observed score is four points above the yardstick. It does not mean that the opening is easy, practical or well played, and a negative delta does not mean that it is hard or often misplayed. In these positions human results hardly change with the engine's score, so a large gap mostly tells you that the engine has a strong opinion.
 
-Compare the order of openings rather than exact values. A different curve or Stockfish version changes the size of the gaps by more than the number of games does. Deltas published before version 2.0.0 (December 2026) were calculated differently, with the wrong sign for many openings, and cannot be compared with current ones.
+Compare the order of openings rather than exact values. A different curve or Stockfish version changes the size of the gaps by more than the number of games does. Deltas published before version 2.0.0 (December 2026) were calculated differently. For openings that end on Black's turn they used an engine score with the wrong sign. They cannot be compared with current ones.
 
 The family chart is a summary view only. It is good for spotting balance across families, but it should not be used to infer detailed opening quality without drilling into the opening detail page.
 
