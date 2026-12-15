@@ -21,6 +21,7 @@ This document is the release contract for **pipeline-generated CSV/JSON artifact
 
 | Artifact | Owner | Required Shape | Notes |
 |---|---|---|---|
+| `data/raw/{group}/{ECO}.json` | `fetcher/` | `{eco, months: {YYYY-MM: <Lichess answer>}, _meta: {collected: {YYYY-MM: {collected_at, checked_at, games, rating, speed, source}}, skipped_months: {YYYY-MM: {reason, checked_at}}}}` | One file per opening, gitignored. A month holds the Lichess answer as received, with `white`, `draws` and `black` as whole numbers. `collected_at` and `checked_at` are RFC 3339 UTC. When a refresh keeps the stored copy, only `checked_at` and `checked_games` change. `reason` is `zero_games` or `below_min_games` and is written only for months without stored data; older files hold a plain string instead, and readers must accept both. A skip note never stops a later request. |
 | `data/output/model_choice.json` | `src/model_selection.py` | `{eco: {tier, model}}` | Per-ECO offline model choice. |
 | `data/output/interval_calibration.json` | `src/model_selection.py` | `{model_name: {horizon: scale_factor}}` | Per-model, per-horizon interval-width calibration. |
 | `findings/findings.json` | `src/report.py` | `{schema_version, generated_at, latest_observed_month, latest_accepted_month, data_completeness, headline, panels}` | `latest_observed_month` replaced `month`, which held the date of the run. `latest_accepted_month` is the newest month used. `data_completeness` is the status of the newest observed month. |
