@@ -575,12 +575,12 @@ async fn the_request_limit_counts_retries_and_is_never_exceeded() {
 async fn a_leftover_temporary_file_is_ignored() {
     let dir = TempDir::new();
     std::fs::create_dir_all(dir.path().join("A")).unwrap();
-    std::fs::write(dir.path().join("A").join("A00.tmp.json"), b"{ half a fi").unwrap();
+    std::fs::write(dir.path().join("A").join("A00.json.tmp"), b"{ half a fi").unwrap();
     let srv = serve(|_, _| ok(60, 10, 30));
     let s = go(&settings(&srv, &dir), &["A00"], &["2024-01"]).await;
     assert_eq!(s.count("stored"), 1);
     assert_eq!(get_raw(&dir, "A00")["months"]["2024-01"]["white"], 60);
-    assert!(!dir.path().join("A").join("A00.tmp.json").exists());
+    assert!(!dir.path().join("A").join("A00.json.tmp").exists());
 }
 
 #[tokio::test]

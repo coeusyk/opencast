@@ -113,6 +113,7 @@ jobs:
       - name: Fetch months
         id: fetch
         shell: bash
+        timeout-minutes: 150   # less than the job, so that what was fetched is still committed below
         working-directory: fetcher
         env:
           LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
@@ -173,7 +174,7 @@ jobs:
           BRANCH="data/update-$(date -u +%F)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          find data/raw -name '*.tmp.json' -delete
+          find data/raw -name '*.json.tmp' -delete
           git switch -c "$BRANCH"
           if [ "$PIPELINE_OUTCOME" = "success" ]; then
             git add data findings
@@ -203,6 +204,9 @@ jobs:
           FETCH_OUTCOME: ${{ steps.fetch.outcome }}
           FETCH_EXIT_CODE: ${{ steps.fetch.outputs.exit_code }}
           PIPELINE_OUTCOME: ${{ steps.pipeline.outcome }}
+          FROM: ${{ steps.range.outputs.from }}
+          TO: ${{ steps.range.outputs.to }}
+          REFRESH_BEFORE: ${{ steps.range.outputs.refresh_before }}
         run: |
           {
             echo "## Data update"
@@ -222,9 +226,19 @@ jobs:
               sed -n '/^Summary/,$p' "$RUNNER_TEMP/fetch.log"
               echo '```'
             fi
-            echo "Next steps:"
-            echo "1. Open a pull request from the data branch to \`develop\`."
-            echo "2. Review the month quality (months with few games, zero-game notes, failed months)."
-            echo "3. If the fetch stopped early or failed, dispatch this workflow again on the data branch to continue."
-            echo "4. Release to \`main\` and dispatch the deployment by hand."
+            if [ "$PIPELINE_OUTCOME" = "success" ]; then
+              echo "Months that are not accepted for analysis: $(python -c "from src.data_quality import month_status as s; print(', '.join(f'{m} ({v})' for m, v in s().items() if v != 'accepted') or 'none')")"
+              echo
+              echo "Next steps:"
+              echo "1. Open a pull request from the data branch to \`develop\`."
+              echo "2. Review the months listed above and \`data/processed/month_quality.csv\`."
+              echo "3. Release to \`main\` and dispatch the deployment by hand."
+            else
+              # With other dates the next run would ask again for what this one has fetched, or leave months out.
+              echo "The run is not complete and the branch holds raw data only, so do not merge it yet. To continue, dispatch this workflow on the data branch (or on the same branch if none was pushed) with exactly these inputs:"
+              echo
+              echo "- from: \`$FROM\`"
+              echo "- to: \`$TO\`"
+              echo "- refresh_before: \`$REFRESH_BEFORE\`"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"

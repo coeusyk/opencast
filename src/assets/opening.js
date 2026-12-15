@@ -378,7 +378,7 @@ function renderStructuralBreaks(data) {
 function renderLinesDrivingTrend(data) {
 	const box = document.getElementById("lines-box");
 	const lines = Array.isArray(data.lines_driving_trend) ? data.lines_driving_trend : [];
-	if (!lines.length) {
+	if (!lines.length || !isCompatible(data)) { // 1.x shifts compare wrong months and tiny samples
 		box.style.display = "none";
 		clearNode(box);
 		return;

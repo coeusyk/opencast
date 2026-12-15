@@ -1,7 +1,9 @@
 """Refresh policy of main.py and the rules of the publication workflow. No network, no real fetcher."""
 
 import json
+import os
 import re
+import subprocess
 import sys
 import types
 from datetime import date
@@ -12,7 +14,7 @@ import pytest
 import yaml
 
 import main as pipeline
-from src import month_window
+from src import data_quality, month_window
 from src.month_window import REFRESH_MONTHS, refresh_range
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +63,7 @@ def repo(tmp_path, monkeypatch):
     fetcher = tmp_path / "fetcher" / "target" / "debug"
     fetcher.mkdir(parents=True)
     (fetcher / "fetcher").write_text("", encoding="utf-8")
+    monkeypatch.setattr(data_quality, "QUALITY_CSV", tmp_path / "month_quality.csv")
     monkeypatch.setattr(pipeline, "FETCH_START", "2026-01")
     monkeypatch.setattr(pipeline, "latest_complete_month", lambda: "2026-06")
     monkeypatch.setattr(pipeline, "refresh_range", lambda: ("2026-04", "2026-06"))
@@ -131,6 +134,16 @@ def test_older_missing_months_are_printed_with_the_repair_command_and_not_fetche
     assert "--from 2026-01 --to 2026-03 --refresh-before 2026-07-15" in out
     assert "2 requests per month" in out  # two tracked openings in the test catalog
     assert "secret-token-value" not in out
+
+
+def test_a_stored_month_that_is_not_accepted_is_named_for_repair(repo, capsys):
+    # One early copy keeps February out although no data is missing. May is in the normal range anyway.
+    for eco in ("A00", "B01"):
+        put_raw(repo, eco, ["2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06"])
+    (repo / "month_quality.csv").write_text(
+        "month,status\n2026-01,accepted\n2026-02,unverified\n2026-03,accepted\n2026-05,suspected_partial\n", encoding="utf-8")
+    pipeline.main()
+    assert "--from 2026-02 --to 2026-02 --refresh-before 2026-07-15" in capsys.readouterr().out
 
 
 def test_nothing_is_fetched_without_the_switch_in_a_non_interactive_run(repo, monkeypatch):
@@ -287,6 +300,110 @@ def test_raw_data_is_pushed_even_when_the_fetch_or_the_pipeline_fails():
     assert order.index(pipeline_step["name"]) < order.index(push["name"])
     assert any("fetch" in n.lower() for n in by_name)
     assert "AUTO_FETCH_MISSING_DATA=false" in pipeline_step["run"]
+
+
+@pytest.fixture
+def run_step(tmp_path):
+    """Run the shell of one update.yml step as GitHub does, in a small repository with its own remote."""
+    work = tmp_path / "work"
+
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.org", *args], cwd=work, check=True,
+                              capture_output=True, text=True).stdout
+
+    (work / "data" / "raw" / "A").mkdir(parents=True)
+    (work / "findings").mkdir()
+    (work / "src").symlink_to(ROOT / "src")
+    (work / "config.json").symlink_to(ROOT / "config.json")
+    (work / "data" / "raw" / "A" / "A00.json").write_text("old", encoding="utf-8")
+    (work / "findings" / "findings.md").write_text("old", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", "--bare", str(tmp_path / "remote")], check=True)
+    git("init", "-q", "-b", "develop")
+    git("add", "data", "findings")
+    git("commit", "-q", "-m", "start")
+    git("remote", "add", "origin", str(tmp_path / "remote"))
+    git("push", "-q", "origin", "develop")
+
+    def _run(name, **env):
+        step = next(s for s in next(iter(load("update.yml")["jobs"].values()))["steps"] if s["name"] == name)
+        flags = ["--noprofile", "--norc", "-eo", "pipefail"] if step.get("shell") == "bash" else ["-e"]
+        files = {k: tmp_path / k for k in ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY")}
+        path = f"{Path(sys.executable).parent}:{os.environ['PATH']}"
+        result = subprocess.run(
+            ["bash", *flags, "-c", step["run"]], cwd=work / step.get("working-directory", "."), capture_output=True, text=True,
+            env={"PATH": path, "HOME": str(tmp_path), "RUNNER_TEMP": str(tmp_path), "GITHUB_RUN_ID": "7",
+                 "GITHUB_RUN_ATTEMPT": "1", **{k: str(v) for k, v in files.items()}, **env})
+        return result, {k: v.read_text(encoding="utf-8") if v.exists() else "" for k, v in files.items()}
+
+    _run.work, _run.git = work, git
+    return _run
+
+
+@pytest.mark.parametrize("outcome, pushed", [
+    ("success", {"data/raw/A/A00.json", "findings/findings.md"}),
+    ("failure", {"data/raw/A/A00.json"}),
+    ("skipped", {"data/raw/A/A00.json"}),
+])
+def test_the_commit_step_pushes_raw_data_always_and_outputs_only_after_a_good_pipeline(run_step, outcome, pushed):
+    (run_step.work / "data" / "raw" / "A" / "A00.json").write_text("new", encoding="utf-8")
+    (run_step.work / "data" / "raw" / "A" / "A01.json.tmp").write_text("half", encoding="utf-8")
+    if outcome == "success":
+        (run_step.work / "findings" / "findings.md").write_text("new", encoding="utf-8")
+    else:
+        (run_step.work / "findings" / "findings.md").unlink()  # cleared, not rebuilt
+    develop = run_step.git("rev-parse", "develop")
+    result, files = run_step("Commit to a new data branch", PIPELINE_OUTCOME=outcome)
+    assert result.returncode == 0, result.stderr
+    branch = re.search(r"^branch=(data/update-\d{4}-\d\d-\d\d-7-1)$", files["GITHUB_OUTPUT"], re.M).group(1)
+    remote = run_step.git("ls-remote", "--heads", "origin")
+    assert sorted(line.split("refs/heads/")[1] for line in remote.splitlines()) == sorted([branch, "develop"])
+    assert run_step.git("rev-parse", "origin/develop") == develop
+    assert set(run_step.git("diff", "--name-only", "develop", f"origin/{branch}").split()) == pushed
+
+
+def test_the_commit_step_pushes_nothing_when_nothing_changed(run_step):
+    result, files = run_step("Commit to a new data branch", PIPELINE_OUTCOME="skipped")
+    assert result.returncode == 0, result.stderr
+    assert "pushed=false" in files["GITHUB_OUTPUT"]
+
+
+@pytest.mark.parametrize("code", [0, 1, 3])
+def test_the_fetch_step_passes_on_the_exit_code(run_step, code):
+    binary = run_step.work / "fetcher" / "target" / "release" / "fetcher"
+    binary.parent.mkdir(parents=True)
+    binary.write_text(f'#!/bin/sh\necho "args $*"\nexit {code}\n', encoding="utf-8")
+    binary.chmod(0o755)
+    result, files = run_step("Fetch months", FROM="2026-04", TO="2026-11", REFRESH_BEFORE="2026-12-15", MAX_REQUESTS="900")
+    assert result.returncode == code
+    assert f"exit_code={code}" in files["GITHUB_OUTPUT"]
+    assert "--from 2026-04 --to 2026-11 --refresh-before 2026-12-15 --max-requests 900" in result.stdout
+
+
+def test_the_chosen_months_default_to_the_refresh_range_and_reject_other_text(run_step):
+    result, files = run_step("Choose months", INPUT_FROM="", INPUT_TO="", INPUT_REFRESH_BEFORE="", INPUT_MAX_REQUESTS="")
+    assert result.returncode == 0, result.stderr
+    first, last = refresh_range()
+    assert f"from={first}\nto={last}\n" in files["GITHUB_OUTPUT"]
+    result, _ = run_step("Choose months", INPUT_FROM="2026-04; id", INPUT_TO="", INPUT_REFRESH_BEFORE="", INPUT_MAX_REQUESTS="")
+    assert result.returncode == 1
+
+
+def test_the_summary_of_an_unfinished_run_names_the_inputs_to_continue_with(run_step):
+    result, files = run_step("Job summary", PUSHED="true", BRANCH_NAME="data/x", FETCH_OUTCOME="failure", FETCH_EXIT_CODE="3",
+                             PIPELINE_OUTCOME="skipped", FROM="2026-04", TO="2026-11", REFRESH_BEFORE="2026-12-15")
+    assert result.returncode == 0, result.stderr
+    summary = files["GITHUB_STEP_SUMMARY"]
+    assert "- from: `2026-04`\n- to: `2026-11`\n- refresh_before: `2026-12-15`" in summary
+    assert "Open a pull request" not in summary
+
+
+def test_the_summary_of_a_good_run_lists_the_months_that_are_not_accepted(run_step):
+    result, files = run_step("Job summary", PUSHED="true", BRANCH_NAME="data/x", FETCH_OUTCOME="success", FETCH_EXIT_CODE="0",
+                             PIPELINE_OUTCOME="success", FROM="2026-04", TO="2026-11", REFRESH_BEFORE="2026-12-15")
+    assert result.returncode == 0, result.stderr
+    status = data_quality.month_status()
+    expected = ", ".join(f"{m} ({s})" for m, s in status.items() if s != "accepted") or "none"
+    assert f"not accepted for analysis: {expected}" in files["GITHUB_STEP_SUMMARY"]
 
 
 def test_the_month_range_comes_from_the_python_helper():

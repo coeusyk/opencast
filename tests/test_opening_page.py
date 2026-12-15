@@ -90,6 +90,13 @@ def test_move_table_says_which_month_is_left_out(open_page):
     assert "Newer games exist up to 2026-05, but that month is suspected partial and left out." in text
 
 
+def test_move_shifts_of_the_first_schema_version_are_not_shown(open_page):
+    # They compared wrong months and moves with a handful of games.
+    line = {"month": "2026-05", "san": "Nf3", "share_of_games": 0.4, "white_win_rate": 0.5, "delta_wr_12m": -0.8}
+    assert open_page({**RECORD, "lines_driving_trend": [line]}).locator("#lines-box").is_visible()
+    assert not open_page({**RECORD, "lines_driving_trend": [line], "schema_version": "1.0.0"}).locator("#lines-box").is_visible()
+
+
 @pytest.mark.parametrize("change", [
     {"engine_reference_score": None}, {"human_games": None}, {"delta": "n/a"},
     {"schema_version": None}, {"schema_version": "1.0.0"}, {"schema_version": "3.0.0"},

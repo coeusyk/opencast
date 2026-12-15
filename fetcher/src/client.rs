@@ -179,7 +179,8 @@ impl OpeningFile {
     pub fn load(data_dir: &Path, eco: &str) -> Result<Self, String> {
         let dir = data_dir.join(&eco[0..1]);
         let path = dir.join(format!("{eco}.json"));
-        let tmp = dir.join(format!("{eco}.tmp.json"));
+        // Not *.json: the Python stages read every *.json below data/raw.
+        let tmp = dir.join(format!("{eco}.json.tmp"));
         let mut doc = if path.exists() {
             let text = fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
             serde_json::from_str(&text).map_err(|e| format!("cannot parse {}: {e}", path.display()))?

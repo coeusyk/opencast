@@ -140,13 +140,23 @@ def _should_fetch(window: list[str]) -> bool:
     return answer in {"y", "yes"}
 
 
+def _months_to_repair(missing: list[str], before: str) -> list[str]:
+    """Months before *before* that lack data for some opening or were not accepted for analysis.
+
+    One opening with an early copy is enough to keep a month out, and then no data is missing.
+    """
+    from src.data_quality import QUALITY_CSV, month_status
+    status = month_status() if QUALITY_CSV.exists() else {}
+    return sorted(m for m in {*missing, *(m for m, s in status.items() if s != "accepted")} if m < before)
+
+
 def _print_repair_hint(older: list[str]) -> None:
-    """Older months are never fetched automatically: say what is missing and how to repair it."""
+    """Older months are never fetched automatically: say which ones need it and how to repair them."""
     first, last = older[0], older[-1]
     span = len(_month_range_to(first, last))
     per_month = len(_tracked_ecos())
     print(
-        f"{len(older)} older month(s) have no stored data for some openings ({first}..{last}). "
+        f"{len(older)} older month(s) are missing, incomplete or not accepted for analysis: {', '.join(older)}. "
         "They are not fetched automatically."
     )
     print(
@@ -189,10 +199,6 @@ def main():
 
     missing = get_missing_months()
     first, last = refresh_range()
-    older = [m for m in missing if m < first]
-    if older:
-        _print_repair_hint(older)
-
     fetched = False
     if _should_fetch(_month_range_to(first, last)):
         code = _run_fetch(first, last)
@@ -218,6 +224,10 @@ def main():
         from src.data_quality import refresh_public_totals, run_data_quality
         refresh_public_totals()
         run_data_quality()
+
+    older = _months_to_repair(missing, first)
+    if older:
+        _print_repair_hint(older)
 
     if STAGES["ingest"] and not _skip_or_force(PROCESSED_CSV, "ingest", force_recompute):
         print("--- Stage: ingest ---")

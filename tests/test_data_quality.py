@@ -150,4 +150,10 @@ def test_committed_history_is_accepted_up_to_march_2026():
     out = dq.assess_months(obs, dq.load_public_totals(), date(2026, 7, 1)).set_index("month").status
     assert set(out[:"2026-03"]) == {"accepted"}
     assert len(out[:"2026-03"]) == 39
-    assert list(out["2026-04":]) == ["suspected_partial", "suspected_partial", "missing"]
+
+
+def test_committed_copies_from_before_the_repair_are_not_accepted():
+    # Only answers without a collection date, so that this holds after the repair as well.
+    obs = dq.load_observations(ROOT / "data" / "raw")
+    out = dq.assess_months(obs[obs.collected_on.isna()], dq.load_public_totals(), date(2026, 7, 1)).set_index("month").status
+    assert "accepted" not in set(out["2026-04":])
