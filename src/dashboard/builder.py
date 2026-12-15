@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from ..month_window import filter_dataframe_to_tracked_window
+from ..expected_score import read_engine_delta
+from ..month_window import filter_dataframe_to_tracked_window, latest_observed_month
 from .data_access import (
     ASSETS_DIR,
     CATALOG_CSV,
@@ -15,6 +16,7 @@ from .data_access import (
     MOVE_STATS_CSV,
     OPENING_LINES_JSON,
     OUTPUT_DIR,
+    PROCESSED_CSV,
     _load_findings_json,
     _load_narratives_json,
     _safe_read_forecasts,
@@ -32,7 +34,7 @@ def run_visualizer() -> None:
     os.makedirs(ASSETS_DIR, exist_ok=True)
 
     forecasts = _safe_read_forecasts()
-    engine_df = pd.read_csv(ENGINE_CSV) if os.path.exists(ENGINE_CSV) else pd.DataFrame()
+    engine_df = read_engine_delta(ENGINE_CSV) if os.path.exists(ENGINE_CSV) else pd.DataFrame()
     catalog = pd.read_csv(CATALOG_CSV) if os.path.exists(CATALOG_CSV) else pd.DataFrame()
     findings = _load_findings_json()
     narratives = _load_narratives_json()
@@ -90,7 +92,6 @@ def run_visualizer() -> None:
         forecasts,
         engine_df,
         catalog,
-        findings,
         narratives,
         long_tail_df,
         move_stats_df,
@@ -103,6 +104,7 @@ def run_visualizer() -> None:
         findings,
         trend_signals=trend_signals,
         openings_data=openings_data,
+        latest_observed_month=latest_observed_month(pd.read_csv(PROCESSED_CSV)),
     )
     overview_path = os.path.join(OUTPUT_DIR, "index.html")
     Path(overview_path).write_text(overview_html, encoding="utf-8")

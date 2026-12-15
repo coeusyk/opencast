@@ -3,11 +3,13 @@ import os
 
 import pandas as pd
 
+from ..expected_score import SCHEMA_VERSION
 from ..month_window import filter_dataframe_to_tracked_window, latest_month_str
 
 _SRC_ROOT = os.path.dirname(os.path.dirname(__file__))
 _REPO_ROOT = os.path.dirname(_SRC_ROOT)
 FORECASTS_CSV = os.path.join(_REPO_ROOT, "data", "output", "forecasts.csv")
+PROCESSED_CSV = os.path.join(_REPO_ROOT, "data", "processed", "openings_ts.csv")
 ENGINE_CSV = os.path.join(_REPO_ROOT, "data", "output", "engine_delta.csv")
 CATALOG_CSV = os.path.join(_REPO_ROOT, "data", "openings_catalog.csv")
 FINDINGS_JSON = os.path.join(_REPO_ROOT, "findings", "findings.json")
@@ -34,6 +36,20 @@ FORECAST_COLUMNS = [
 ]
 
 
+# Engine-human fields copied from engine_delta.csv into each opening record.
+ENGINE_FIELDS = {
+    "engine_cp": int,
+    "engine_reference_score": float,
+    "human_win_rate": float,
+    "human_draw_rate": float,
+    "human_loss_rate": float,
+    "human_expected_score": float,
+    "human_games": int,
+    "delta": float,
+    "interpretation": str,
+}
+
+
 def _safe_read_forecasts() -> pd.DataFrame:
     try:
         df = pd.read_csv(FORECASTS_CSV)
@@ -47,9 +63,11 @@ def _safe_read_forecasts() -> pd.DataFrame:
 
 
 def _load_findings_json() -> dict | None:
+    """Load findings, ignoring files whose text describes another version of delta."""
     try:
         with open(FINDINGS_JSON, encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+        return data if data.get("schema_version") == SCHEMA_VERSION else None
     except Exception:
         return None
 
@@ -153,19 +171,16 @@ def _serialize_openings_data(
     forecasts: pd.DataFrame,
     engine_df: pd.DataFrame,
     catalog: pd.DataFrame,
-    findings_json: dict | None,
     narratives: dict | None = None,
     long_tail_df: pd.DataFrame | None = None,
     move_stats_df: pd.DataFrame | None = None,
     trend_signals: dict | None = None,
 ) -> dict[str, dict]:
     fallback_narrative = "No analysis available yet."
-    if narratives and "per_opening" in narratives:
-        per_opening = narratives["per_opening"]
-    elif findings_json:
-        per_opening = findings_json.get("per_opening", {})
-    else:
-        per_opening = {}
+    # Narratives quote deltas, so text written for another schema version is withheld.
+    per_opening = {}
+    if narratives and narratives.get("schema_version") == SCHEMA_VERSION:
+        per_opening = narratives.get("per_opening", {})
 
     ecos = catalog["eco"].astype(str).tolist() if (not catalog.empty and "eco" in catalog.columns) else []
     if not ecos and not forecasts.empty and "eco" in forecasts.columns:
@@ -229,22 +244,10 @@ def _serialize_openings_data(
             )
 
         ed_row = engine_df[engine_df["eco"] == eco] if not engine_df.empty else pd.DataFrame()
-        if ed_row.empty:
-            engine_cp = None
-            p_engine = None
-            human_win_rate = None
-            delta = None
-            interpretation = None
-        else:
-            engine_cp = int(ed_row["engine_cp"].iloc[0]) if pd.notna(ed_row["engine_cp"].iloc[0]) else None
-            p_engine = float(ed_row["p_engine"].iloc[0]) if pd.notna(ed_row["p_engine"].iloc[0]) else None
-            human_win_rate = (
-                float(ed_row["human_win_rate_2000"].iloc[0])
-                if pd.notna(ed_row["human_win_rate_2000"].iloc[0])
-                else None
-            )
-            delta = float(ed_row["delta"].iloc[0]) if pd.notna(ed_row["delta"].iloc[0]) else None
-            interpretation = str(ed_row["interpretation"].iloc[0]) if pd.notna(ed_row["interpretation"].iloc[0]) else None
+        engine_fields = {
+            field: None if ed_row.empty or pd.isna(ed_row[field].iloc[0]) else cast(ed_row[field].iloc[0])
+            for field, cast in ENGINE_FIELDS.items()
+        }
 
         narrative = per_opening.get(eco, fallback_narrative)
 
@@ -274,6 +277,7 @@ def _serialize_openings_data(
             forecast_quality = None
             model_name = None
         serialized[eco] = {
+            "schema_version": SCHEMA_VERSION,
             "name": name,
             "eco_group": eco[0] if eco else None,
             "model_tier": model_tier,
@@ -282,11 +286,9 @@ def _serialize_openings_data(
             "latest_tracked_month": latest_tracked_month,
             "forecast": forecast,
             "structural_breaks": structural_breaks,
-            "engine_cp": engine_cp,
-            "p_engine": p_engine,
-            "human_win_rate": human_win_rate,
-            "delta": delta,
-            "interpretation": interpretation,
+            **engine_fields,
+            # Cached 1.x pages hide their engine box only when this field is null.
+            "p_engine": None,
             "narrative": str(narrative) if narrative is not None else fallback_narrative,
             "trend_direction": sig.direction if sig else "stable",
             "trend_slope_per_month": sig.slope_per_month if sig else 0.0,

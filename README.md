@@ -1,6 +1,6 @@
 # OpenCast — Chess Opening Analytics
 
-OpenCast is a data pipeline that fetches monthly win-rate snapshots from the Lichess Opening Explorer API, builds per-opening time series, forecasts future win rates, and computes an engine-human delta score - the gap between Stockfish expectation and observed human results at 2000-rated blitz. Unlike a simple leaderboard, OpenCast highlights where humans systematically diverge from engine expectation and whether those gaps are widening or narrowing.
+OpenCast is a data pipeline that fetches monthly win-rate snapshots from the Lichess Opening Explorer API, builds per-opening time series, forecasts future win rates, and compares observed human scores at 2000-rated blitz with a reference score derived from Stockfish's evaluation. The reference is a heuristic, not a calibrated prediction. [READING_OPENCAST.md](READING_OPENCAST.md) explains how to read the gap.
 
 ![GitHub Pages](https://img.shields.io/github/deployments/coeusyk/opencast/github-pages?label=pages&style=flat-square)
 ![Last Update](https://img.shields.io/github/last-commit/coeusyk/opencast/main?label=last+update&style=flat-square)
@@ -222,7 +222,8 @@ src/
   ingest.py           ← consolidated raw JSON → openings_ts.csv
   select_openings.py  ← per-ECO tier classification → openings_catalog.csv
   timeseries.py       ← ARIMA (Tier 1) + Holt-Winters (Tier 2) forecasting
-  engine_delta.py     ← Stockfish centipawn → win probability delta
+  expected_score.py   ← human expected score, engine reference score, schema version
+  engine_delta.py     ← human expected score minus engine reference score
   report.py           ← findings/findings.md + findings/findings.json
   visualizer.py       ← multi-page static site generator
   assets/
@@ -243,7 +244,7 @@ data/
   output/
     move_stats.csv    ← per-move monthly stats (generated locally/CI, not versioned)
     forecasts.csv     ← ARIMA / HW forecasts with confidence intervals
-    engine_delta.csv  ← centipawn vs human win rate delta
+    engine_delta.csv  ← human expected score vs engine reference score
     long_tail_stats.csv ← Tier-3 coverage and descriptive opening stats
     dashboard/        ← multi-page static site (GitHub Pages root)
       index.html      ← overview + 3 panels

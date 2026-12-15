@@ -67,6 +67,11 @@ def latest_month_str(months) -> str | None:
     return cleaned[-1] if cleaned else None
 
 
+def latest_observed_month(observed: "pd.DataFrame") -> str | None:
+    """Newest YYYY-MM with games in openings_ts.csv. Says nothing about completeness."""
+    return latest_month_str(observed.loc[observed["total"] > 0, "month"])
+
+
 def filter_dataframe_to_tracked_window(
     df: "pd.DataFrame",
     month_col: str = "month",

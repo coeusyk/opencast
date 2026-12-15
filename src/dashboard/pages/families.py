@@ -206,7 +206,7 @@ def _fmt_engine_gap(avg_delta: float | None) -> str:
         cls = "fc-engine-chip-flat"
         sign = ""
     val = f"{sign}{gap_pp:.1f} pp"
-    tip = "Average deviation between Stockfish evaluation and human win rate for this family. Negative = humans underperform the engine prediction."
+    tip = "Average of human expected score minus engine reference score in this family. Negative = human scores are below the reference."
     return f'<span class="fc-engine-chip {cls}" title="{_esc(tip)}">{_esc(val)}</span>'
 
 
@@ -474,7 +474,7 @@ def render_families(
         else TEXT_SECONDARY
     )
     gap_display = f"{global_avg_abs * 100:.2f} pp" if global_avg_abs is not None else "—"
-    gap_tip = "Mean deviation between Stockfish win probability and human win rate across Tier-1 openings."
+    gap_tip = "Mean absolute gap between human expected score and engine reference score across Tier-1 openings."
 
     card_parts: list[str] = []
     for item in summary:

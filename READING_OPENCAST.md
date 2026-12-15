@@ -1,6 +1,6 @@
 # How to Read OpenCast
 
-OpenCast is a release dashboard for chess-opening behavior. It shows where human play is drifting away from engine expectation, and whether those openings are strengthening or weakening over time.
+OpenCast is a release dashboard for chess-opening behavior. It shows how human results compare with an engine-derived reference, and whether openings are strengthening or weakening over time.
 
 ## Dashboard Views
 
@@ -16,7 +16,14 @@ The opening detail page combines the trend chart with the interactive board. Rea
 
 The forecast chart shows the historical white win rate and the next three projected months. The shaded interval is the model’s uncertainty band; a narrow band means the model is more confident, not that the line is guaranteed.
 
-The engine-delta chart compares Stockfish evaluation to the observed human win rate at 2000-rated blitz. Positive delta means humans are outperforming the engine expectation; negative delta means the engine is more optimistic than real play. Delta is measured in win-rate probability, not centipawns: a delta of +0.04 means humans win about 4 percentage points more often than Stockfish would predict.
+The engine-delta chart puts two different things side by side, both from White's point of view:
+
+- **Human expected score** is observed. It is White's average result in 2000-rated blitz games on Lichess, where a win counts 1, a draw 0.5 and a loss 0. A score of 52% is not the same as winning 52% of games. The win rate on the other charts leaves draws out and is therefore lower.
+- **Engine reference score** is calculated. Stockfish evaluates the position in centipawns, and a published Lichess curve turns that into a number on the same 0 to 100% scale. It is a yardstick, not a forecast of how these players will score.
+
+Delta is the first minus the second, in percentage points. A delta of +4 pp means that White's observed score is four points above the yardstick. It does not mean that the opening is easy, practical or well played, and a negative delta does not mean that it is hard or often misplayed. In these positions human results hardly change with the engine's score, so a large gap mostly tells you that the engine has a strong opinion.
+
+Compare the order of openings rather than exact values. A different curve or Stockfish version changes the size of the gaps by more than the number of games does. Deltas published before version 2.0.0 (December 2026) were calculated differently. For openings that end on Black's turn they used an engine score with the wrong sign. They cannot be compared with current ones.
 
 The family chart is a summary view only. It is good for spotting balance across families, but it should not be used to infer detailed opening quality without drilling into the opening detail page.
 
@@ -38,6 +45,8 @@ Opening detail pages also surface a forecast confidence badge (`High`, `Medium`,
 
 ## Limitations
 
+- "Latest observed month" is the newest month with any games. It is not a promise that the month is complete: completeness is not checked yet, and April and May 2026 are known to hold far fewer games than usual.
+- The engine reference was fitted on rapid games between players rated 2300 and above. It is probably too steep for 2000-rated blitz.
 - Small sample sizes can move forecasts sharply from month to month.
 - Sparse openings can look stable even when they are mostly data-poor.
 - Confidence intervals are empirical guides, not hard guarantees.

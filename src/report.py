@@ -5,12 +5,16 @@ import logging
 import os
 import re as _re
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pandas as pd
 
+from .expected_score import SCHEMA_VERSION, read_engine_delta
+from .month_window import latest_observed_month
+
 _HERE = os.path.dirname(__file__)
 FORECASTS_CSV = os.path.join(_HERE, "..", "data", "output", "forecasts.csv")
+PROCESSED_CSV = os.path.join(_HERE, "..", "data", "processed", "openings_ts.csv")
 ENGINE_CSV    = os.path.join(_HERE, "..", "data", "output", "engine_delta.csv")
 FINDINGS_DIR  = os.path.join(_HERE, "..", "findings")
 OUTPUT_MD     = os.path.join(FINDINGS_DIR, "findings.md")
@@ -89,21 +93,27 @@ def _groq_call(client, prompt: str, max_tokens: int = 1500) -> str | None:
     return None
 
 
-def _template_finding(eco: str, name: str, delta: float, interpretation: str,
-                      trend: str) -> str:
-    """Fallback 2-sentence templated finding."""
-    direction = "above" if delta > 0 else "below"
-    magnitude = "notably" if abs(delta) > 0.04 else "slightly"
+def _template_finding(row: pd.Series, trend: str, trend_end: str) -> str:
+    """Templated finding for one row of engine_delta.csv. The trend is fitted to observed months."""
     return (
-        f"The {name} ({eco}) shows a human win rate that is {magnitude} {direction} "
-        f"Stockfish's prediction by {abs(delta):.4f} — {interpretation}. "
-        f"The selected forecast model projects a {trend} trend over the next three months."
+        f"White's observed expected score is {row['human_expected_score'] * 100:.1f}%, against an engine "
+        f"reference score of {row['engine_reference_score'] * 100:.1f}%, a gap of {row['delta'] * 100:+.2f} pp. "
+        f"The {row['interpretation']}. "
+        f"Observed results show a {trend} win-rate trend up to {trend_end}."
     )
+
+
+_DELTA_PROMPT_RULES = (
+    "delta = White's observed human expected score minus an engine reference score. The reference is a "
+    "heuristic curve, not calibrated for these players. Say only that the human score is above or below the "
+    "engine reference. Never claim that an opening is hard, practical, well played or misplayed, and never "
+    "call the reference an expectation or a probability."
+)
 
 
 # ── JSON schema validation ────────────────────────────────────────────────────
 
-_REQUIRED_KEYS = {"generated_at", "month", "headline", "panels"}
+_REQUIRED_KEYS = {"schema_version", "generated_at", "latest_observed_month", "data_completeness", "headline", "panels"}
 _REQUIRED_PANELS = {"forecast", "engine_delta", "heatmap"}
 
 
@@ -127,8 +137,6 @@ def _validate_findings_json(data: dict) -> bool:
 
 def _build_templated_findings_json(
     *,
-    report_date: str,
-    report_month: str,
     delta_df: pd.DataFrame,
     directions: dict[str, str],
 ) -> dict:
@@ -153,33 +161,30 @@ def _build_templated_findings_json(
         highlight_ecos = delta_df.head(2)["eco"].astype(str).tolist()
 
     data = {
-        "generated_at": report_date,
-        "month": report_month,
         "headline": (
-            f"{top_pos['opening_name']} ({top_pos['eco']}) shows the strongest positive human-vs-engine "
-            f"gap, while {top_neg['opening_name']} ({top_neg['eco']}) remains the largest negative outlier."
+            f"{top_pos['opening_name']} ({top_pos['eco']}) has the human score furthest above the engine "
+            f"reference, and {top_neg['opening_name']} ({top_neg['eco']}) the one furthest below it."
         ),
         "panels": {
             "forecast": {
                 "insight": (
-                    f"Forecast directions suggest mixed momentum across openings, with {len(rising)} rising and "
-                    f"{len(falling)} falling trajectories in the next horizon. The strongest signals are best read "
+                    f"Observed win rates show mixed momentum across openings, with {len(rising)} rising and "
+                    f"{len(falling)} falling trends. Forecasts are best read "
                     "alongside uncertainty bands to separate stable trends from short-term noise."
                 ),
                 "highlight_ecos": list(dict.fromkeys(highlight_ecos))[:4],
             },
             "engine_delta": {
                 "insight": (
-                    f"Engine-human deltas remain asymmetric: {top_pos['eco']} leads positive outperformance, "
-                    f"while {top_neg['eco']} underperforms most against engine expectation. These outliers "
-                    "flag openings where practical play diverges most from theoretical evaluation."
+                    f"Human expected scores run from {top_pos['delta'] * 100:+.1f} pp ({top_pos['eco']}) to "
+                    f"{top_neg['delta'] * 100:+.1f} pp ({top_neg['eco']}) relative to the engine reference score."
                 ),
                 "outliers": outliers,
             },
             "heatmap": {
                 "insight": (
-                    "Category-level heatmap patterns continue to show non-uniform performance over time, with "
-                    "month-to-month variation indicating shifting practical preferences across ECO families."
+                    "Average observed human expected score for White in each ECO family, over the openings "
+                    "that have an engine comparison."
                 ),
             },
         },
@@ -297,11 +302,14 @@ def _steepest_trend(
 
 
 def _load_narratives_json() -> dict:
-    """Load existing narratives.json or return an empty structure."""
+    """Load existing narratives.json or return an empty structure.
+
+    Narratives quote deltas, so text from another schema version is dropped.
+    """
     try:
         with open(NARRATIVES_JSON, encoding="utf-8") as f:
             data = json.load(f)
-        if not isinstance(data, dict) or "per_opening" not in data:
+        if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION or "per_opening" not in data:
             return {"per_opening": {}}
         return data
     except Exception:
@@ -318,9 +326,22 @@ def run_report() -> None:
             "is_forecast": lambda v: str(v).strip().lower() == "true",
         },
     )
-    delta_df  = pd.read_csv(ENGINE_CSV)
+    delta_df  = read_engine_delta(ENGINE_CSV)
 
     directions, signals = _forecast_directions(forecasts)
+
+    # The newest month with observations. Nothing checks that its games are all
+    # there, so completeness is always reported separately.
+    latest_month = latest_observed_month(pd.read_csv(PROCESSED_CSV)) or "unknown"
+    # An opening can end earlier, so each trend is dated by its own series.
+    trend_ends = forecasts[~forecasts["is_forecast"]].groupby("eco")["month"].max().str[:7]
+    now = datetime.now(timezone.utc)
+    provenance = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": now.strftime("%Y-%m-%d"),
+        "latest_observed_month": latest_month,
+        "data_completeness": "unverified",
+    }
 
     # ── Summary statistics ───────────────────────────────────────────────────
     top_pos = delta_df.loc[delta_df["delta"].idxmax()]
@@ -329,34 +350,32 @@ def run_report() -> None:
     steep_dir = "rising" if steep_slope > 0 else "falling"
 
     summary = (
-        f"Across the 20 tracked openings, **{top_pos['opening_name']} ({top_pos['eco']})** "
-        f"shows the largest positive delta ({top_pos['delta']:+.4f}), meaning humans at "
-        f"2000-rated blitz outperform Stockfish's win-probability prediction by the widest "
-        f"margin. At the other extreme, **{top_neg['opening_name']} ({top_neg['eco']})** "
-        f"has the largest negative delta ({top_neg['delta']:+.4f}), indicating it is the "
-        f"most frequently misplayed or theory-dependent opening in the dataset. "
-        f"The steepest forecast trend belongs to **{steep_name + ' ' if steep_name and steep_name != steep_eco else ''}({steep_eco})**, "
-        f"whose win rate is projected to be {steep_dir} most sharply over the next three months."
+        f"Across {len(delta_df)} openings with an engine comparison, "
+        f"**{top_pos['opening_name']} ({top_pos['eco']})** has the observed human expected score furthest "
+        f"above the engine reference score ({top_pos['delta'] * 100:+.2f} pp, White's side, 2000-rated blitz). "
+        f"**{top_neg['opening_name']} ({top_neg['eco']})** is furthest below it "
+        f"({top_neg['delta'] * 100:+.2f} pp). The reference is a heuristic curve that is not calibrated for "
+        f"these players, so a gap does not show how hard or how well played an opening is."
     )
+    if steep_eco:
+        summary += (
+            f" The steepest win-rate trend in the observed months belongs to "
+            f"**{steep_name + ' ' if steep_name and steep_name != steep_eco else ''}({steep_eco})**, which is {steep_dir}."
+        )
 
     # ── Per-opening findings ─────────────────────────────────────────────────
     findings: list[str] = []
     for _, row in delta_df.sort_values("delta", ascending=False).iterrows():
-        eco   = row["eco"]
-        name  = row["opening_name"]
-        delta = float(row["delta"])
-        interp = row["interpretation"]
-        trend = directions.get(eco, "stable")
-        text = _template_finding(eco, name, delta, interp, trend)
-        findings.append(f"### {eco} — {name}\n\n{text}")
+        text = _template_finding(row, directions.get(row["eco"], "stable"), trend_ends.get(row["eco"], latest_month))
+        findings.append(f"### {row['eco']}: {row['opening_name']}\n\n{text}")
 
     # ── Build FINDINGS.md content ────────────────────────────────────────────
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M UTC")
-    report_month = datetime.now().strftime("%Y-%m")
     lines = [
         f"# OpenCast Findings",
         f"",
-        f"*Last updated: {timestamp}*",
+        f"*Generated: {now.strftime('%Y-%m-%d %H:%M UTC')}*",
+        f"",
+        f"*Latest observed month: {latest_month} (completeness not verified)*",
         f"",
         f"---",
         f"",
@@ -404,10 +423,7 @@ def run_report() -> None:
         })
 
     # ── Groq structured JSON prompt ──────────────────────────────────────────
-    today_str = datetime.now().strftime("%Y-%m-%d")
     schema_example = {
-        "generated_at": today_str,
-        "month": report_month,
         "headline": "<single most important finding, 1-2 sentences>",
         "panels": {
             "forecast": {
@@ -439,10 +455,12 @@ def run_report() -> None:
 Schema:
 {json.dumps(findings_schema, indent=2)}
 
-Top 5 positive engine-human delta (humans outperform Stockfish):
+{_DELTA_PROMPT_RULES}
+
+Top 5 positive delta (observed human expected score above the engine reference score):
 {top5_delta[['eco','opening_name','delta','interpretation']].to_string(index=False)}
 
-Top 5 negative delta (humans underperform):
+Top 5 negative delta (observed human expected score below the engine reference score):
 {bot5_delta[['eco','opening_name','delta','interpretation']].to_string(index=False)}
 
 Model-selected forecast directions ({len(forecast_summary_rows)} openings, sample):
@@ -451,8 +469,6 @@ Model-selected forecast directions ({len(forecast_summary_rows)} openings, sampl
 Summary: {summary}
 
 Instructions:
-- generated_at must be "{today_str}"
-- month must be "{report_month}"
 - headline: 1-2 sentences, single most important finding
 - panels.forecast.insight: 2-3 sentences about win-rate forecast trends
 - panels.forecast.highlight_ecos: 2-4 ECO codes worth highlighting
@@ -467,6 +483,7 @@ Instructions:
                 raise ValueError("Groq returned no text for findings.json")
             parsed = json.loads(raw_text.strip())
             parsed.pop("per_opening", None)
+            parsed.update(provenance)
             for panel_key in ("forecast", "engine_delta", "heatmap"):
                 panel = parsed.get("panels", {}).get(panel_key, {})
                 raw_insight = panel.get("insight", "")
@@ -514,7 +531,7 @@ Instructions:
         )[:MAX_NARRATIVE_OPENINGS]
 
         narrative_schema_ex = {
-            "<ECO1>": "<2-3 sentences covering trend direction, engine delta, and what it means for the player. Under 60 words.>",
+            "<ECO1>": "<2-3 sentences covering trend direction and the gap to the engine reference score. Under 60 words.>",
             "<ECO2>": "<narrative...>",
         }
 
@@ -523,8 +540,9 @@ Instructions:
             batch_data = [
                 {
                     **r,
-                    "delta": delta_lookup.get(str(r["eco"]), (0.0,))[0],
-                    "interpretation": delta_lookup.get(str(r["eco"]), (0.0, "n/a"))[1],
+                    # None reaches the prompt as null: no comparison is not a zero gap.
+                    "delta": delta_lookup.get(str(r["eco"]), (None, None))[0],
+                    "interpretation": delta_lookup.get(str(r["eco"]), (None, None))[1],
                 }
                 for r in batch
             ]
@@ -544,21 +562,20 @@ RULES — apply to every opening, in order:
     - trend_confidence = "low" OR direction = "stable": never use "rising"/"falling" — use "erratic", "range-bound", or "showing no clear trend"
 
 2. DELTA COHERENCE (engine-human gap):
-    - delta > 0: humans outperform engine prediction → practical play favours white
-    - delta < 0: humans underperform engine prediction → white's theoretical advantage is not being realised in play
+    - {_DELTA_PROMPT_RULES}
     - |delta| > 0.04: describe as a "major gap"
     - |delta| 0.02–0.04: describe as a "notable gap"
     - |delta| < 0.02: describe as a "minor gap"
-    - CRITICAL: never write that a trend is "rising" and simultaneously imply delta is negative without acknowledging the contradiction. If direction says "rising" but delta is negative, the win rate trend and the engine gap are telling different stories — say so.
+    - delta is null: there is no engine comparison for this opening. Do not mention the engine or a gap.
+    - The trend and the gap are independent. A rising win rate with a negative delta is not a contradiction.
 
 3. VOLATILITY (recent_volatility = std dev of last 6 months of win-rate):
     - recent_volatility > 0.005: mention the series is "noisy" or "highly variable month-to-month"
     - recent_volatility 0.002–0.005: optionally note "moderate variability"
     - recent_volatility < 0.002: do not mention volatility
 
-4. PLAYER RECOMMENDATION:
-    - End each narrative with one concrete implication for a 2000-rated player: should they adopt, avoid, or monitor this opening?
-    - Base the recommendation on the direction+confidence combination and the delta sign — not just delta magnitude alone.
+4. NO RECOMMENDATION:
+    - Do not advise adopting or avoiding the opening. Neither the trend nor the delta supports that.
 
 5. FORMAT:
     - Under 60 words per narrative.
@@ -588,11 +605,10 @@ RULES — apply to every opening, in order:
 
     if findings_json_data is None:
         findings_json_data = _build_templated_findings_json(
-            report_date=today_str,
-            report_month=report_month,
             delta_df=delta_df,
             directions=directions,
         )
+        findings_json_data = {**provenance, **findings_json_data}
         if not _validate_findings_json(findings_json_data):
             log.warning("Templated findings.json failed validation — skipping JSON write.")
             findings_json_data = None
@@ -612,11 +628,12 @@ RULES — apply to every opening, in order:
         log.info("findings.json not written (Groq unavailable or validation failed).")
 
     # ── Write narratives.json (incremental merge) ─────────────────────────────
-    if new_per_opening:
+    # A file from another schema version is replaced even when there is nothing new to write.
+    if new_per_opening or "schema_version" not in existing_narratives:
         merged_per_opening = existing_narratives.get("per_opening", {}).copy()
         merged_per_opening.update(new_per_opening)  # new overrides old for same ECOs
         narratives_out = {
-            "generated_at": today_str,
+            **provenance,
             "per_opening": merged_per_opening,
         }
         with open(NARRATIVES_JSON, "w", encoding="utf-8") as f:
