@@ -1,7 +1,9 @@
 {
-  "generated_at": "2026-07-10",
-  "month": "2026-07",
-  "headline": "King's Indian Defense: Orthodox Variation, Classical System (E98) shows the strongest positive human-vs-engine gap, while Benoni Defense: Old Benoni (A44) remains the largest negative outlier.",
+  "schema_version": "2.0.0",
+  "generated_at": "2026-12-15",
+  "latest_observed_month": "2026-05",
+  "data_completeness": "unverified",
+  "headline": "Center Game (C21) has the human score furthest above the engine reference, and Benoni Defense: Old Benoni (A44) the one furthest below it.",
   "panels": {
     "forecast": {
       "insight": "Forecast directions suggest mixed momentum across openings, with 34 rising and 37 falling trajectories in the next horizon. The strongest signals are best read alongside uncertainty bands to separate stable trends from short-term noise.",
@@ -13,16 +15,16 @@
       ]
     },
     "engine_delta": {
-      "insight": "Engine-human deltas remain asymmetric: E98 leads positive outperformance, while A44 underperforms most against engine expectation. These outliers flag openings where practical play diverges most from theoretical evaluation.",
+      "insight": "Human expected scores run from +9.4 pp (C21) to -12.1 pp (A44) relative to the engine reference score.",
       "outliers": [
         "A44",
-        "B29",
         "C40",
+        "B29",
         "A57"
       ]
     },
     "heatmap": {
-      "insight": "Category-level heatmap patterns continue to show non-uniform performance over time, with month-to-month variation indicating shifting practical preferences across ECO families."
+      "insight": "Average observed human expected score for White in each ECO family, over the openings that have an engine comparison."
     }
   }
 }

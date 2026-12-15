@@ -579,24 +579,22 @@ function renderOpening(eco, opening, openingLines) {
 	}
 	const isNarrow = window.matchMedia("(max-width: 760px)").matches;
 	Plotly.newPlot("opening-chart", traces, { xaxis: { title: isNarrow ? "" : "Month", gridcolor: GRID_COLOR, zerolinecolor: GRID_COLOR, tickfont: { color: TEXT_SECONDARY, size: isNarrow ? 10 : 12 }, tickangle: isNarrow ? -35 : 0 }, yaxis: { title: isNarrow ? "" : "Win Rate", gridcolor: GRID_COLOR, zerolinecolor: GRID_COLOR, tickfont: { color: TEXT_SECONDARY, size: isNarrow ? 10 : 12 } }, plot_bgcolor: PANEL_BG, paper_bgcolor: PANEL_BG, font: { family: BODY_FONT, color: TEXT_PRIMARY }, margin: isNarrow ? { t: 36, r: 8, b: 52, l: 40 } : { t: 36, r: 20, b: 52, l: 56 }, legend: { orientation: "h", x: 0, y: 1.0, xanchor: "left", yanchor: "bottom", font: { size: 11, color: TEXT_SECONDARY }, bgcolor: "rgba(0,0,0,0)", borderwidth: 0, itemwidth: 30 } }, { responsive: true, scrollZoom: false, displayModeBar: false });
-	const hasEngine = opening.engine_cp !== null && opening.p_engine !== null && opening.human_win_rate !== null && opening.delta !== null;
+	const hasEngine = opening.engine_cp != null && opening.engine_reference_score != null && opening.human_expected_score != null && opening.delta != null;
 	if (!hasEngine) {
 		engineBox.style.display = "none";
 		engineBox.innerHTML = "";
 		return;
 	}
 	const cp = Number(opening.engine_cp);
-	const pEngine = Number(opening.p_engine);
-	const human = Number(opening.human_win_rate);
+	const pct = (value) => `${(Number(value) * 100).toFixed(1)}%`;
 	const delta = Number(opening.delta);
 	const interpretation = opening.interpretation || "";
 	const cpLabel = cp === 0 ? "Equal position" : cp > 0 ? `White better by ${Math.abs(cp)} cp` : `Black better by ${Math.abs(cp)} cp`;
 	const deltaSign = delta >= 0 ? "+" : "";
 	const deltaColor = delta > 0.01 ? "#7BE495" : delta < -0.01 ? "#F28DA6" : TEXT_SECONDARY;
-	const deltaLabel = delta > 0.01 ? "Humans overperform engine expectation" : delta < -0.01 ? "Humans underperform engine expectation" : "Humans match engine expectation";
 	engineBox.style.display = "block";
 	// Safe to keep as innerHTML: interpretation comes only from engine_delta._interpret(), which returns fixed strings.
-	engineBox.innerHTML = `<h3 style="margin:0 0 1rem;">Engine vs Human</h3><div class="engine-cards"><div class="engine-card"><p style="margin:0 0 0.2rem;font-size:0.72rem;text-transform:uppercase;letter-spacing:0.08em;color:${TEXT_SECONDARY};">Engine says</p><p style="margin:0;font-size:1.1rem;font-weight:700;">${cpLabel}</p><p style="margin:0.2rem 0 0;font-size:0.78rem;color:${TEXT_SECONDARY};">Win probability: ${(pEngine * 100).toFixed(1)}%</p></div><div class="engine-card"><p style="margin:0 0 0.2rem;font-size:0.72rem;text-transform:uppercase;letter-spacing:0.08em;color:${TEXT_SECONDARY};">Humans achieve</p><p style="margin:0;font-size:1.1rem;font-weight:700;">${(human * 100).toFixed(1)}%</p><p style="margin:0.2rem 0 0;font-size:0.78rem;color:${TEXT_SECONDARY};">win rate (2000+ Elo, depth 20)</p></div></div><div style="border-left:3px solid ${deltaColor};padding:0.6rem 1rem;background:rgba(255,255,255,0.03);border-radius:0 6px 6px 0;"><p style="margin:0 0 0.15rem;font-size:0.78rem;font-weight:600;color:${deltaColor};">${deltaLabel}</p><p style="margin:0;font-size:0.82rem;color:${TEXT_SECONDARY};">Gap: <strong style="color:${TEXT_PRIMARY};">${deltaSign}${(delta * 100).toFixed(2)}%</strong>${interpretation ? ` &nbsp;·&nbsp; ${interpretation}` : ""}</p></div>`;
+	engineBox.innerHTML = `<h3 style="margin:0 0 1rem;">Engine vs Human</h3><div class="engine-cards"><div class="engine-card"><p style="margin:0 0 0.2rem;font-size:0.72rem;text-transform:uppercase;letter-spacing:0.08em;color:${TEXT_SECONDARY};">Engine says</p><p style="margin:0;font-size:1.1rem;font-weight:700;">${cpLabel}</p><p style="margin:0.2rem 0 0;font-size:0.78rem;color:${TEXT_SECONDARY};">Engine reference score: ${pct(opening.engine_reference_score)} (heuristic, depth 20)</p></div><div class="engine-card"><p style="margin:0 0 0.2rem;font-size:0.72rem;text-transform:uppercase;letter-spacing:0.08em;color:${TEXT_SECONDARY};">Humans score as White</p><p style="margin:0;font-size:1.1rem;font-weight:700;">${pct(opening.human_expected_score)}</p><p style="margin:0.2rem 0 0;font-size:0.78rem;color:${TEXT_SECONDARY};">observed expected score: ${pct(opening.human_win_rate)} won, ${pct(opening.human_draw_rate)} drawn, ${pct(opening.human_loss_rate)} lost in ${Number(opening.human_games).toLocaleString("en-US")} games (2000-rated blitz)</p></div></div><div style="border-left:3px solid ${deltaColor};padding:0.6rem 1rem;background:rgba(255,255,255,0.03);border-radius:0 6px 6px 0;"><p style="margin:0 0 0.15rem;font-size:0.78rem;font-weight:600;color:${deltaColor};">Gap: ${deltaSign}${(delta * 100).toFixed(2)} pp</p><p style="margin:0;font-size:0.82rem;color:${TEXT_SECONDARY};">${interpretation ? `The ${interpretation}. ` : ""}The reference is not calibrated for these players, so the gap does not show how hard the opening is.</p></div>`;
 }
 
 async function init() {
