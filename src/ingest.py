@@ -69,7 +69,7 @@ def _compute_long_tail_stats(df: pd.DataFrame) -> pd.DataFrame:
     name_map = catalog.set_index("eco")["name"].to_dict()
 
     rows = []
-    for eco in long_tail_ecos:
+    for eco in sorted(long_tail_ecos):  # a set has another order in every run
         grp = df[df["eco"] == eco].sort_values("month")
         if grp.empty:
             continue
