@@ -4,6 +4,7 @@ from urllib.parse import quote
 import pandas as pd
 
 from ..charts import _build_panel1_figure, _build_panel2_figure, _build_panel3_figure
+from ...month_window import monthly
 from ..data_access import CATALOG_CSV
 from ..shell import _nav_html, _page_shell
 
@@ -18,7 +19,8 @@ def render_overview(
     findings_json: dict | None,
   trend_signals: dict | None = None,
   openings_data: dict | None = None,
-  latest_observed_month: str | None = None,
+  *,
+  recency: dict,
 ) -> str:
     """Render data/output/dashboard/index.html."""
     n_openings = int(engine_df["eco"].nunique()) if not engine_df.empty else 0
@@ -170,10 +172,10 @@ def render_overview(
       rising_candidates: list[tuple[str, float]] = []
       for eco, grp in ma3_scan.groupby("eco"):
         ordered = grp.sort_values("month")
-        ma3 = ordered["actual"].rolling(window=3, min_periods=3).mean()
-        valid = ma3.dropna()
-        if len(valid) >= 2:
-          delta_ma3 = float(valid.iloc[-1] - valid.iloc[-2])
+        # Four months in a row are needed. Months that are left out do not count as neighbours.
+        ma3 = monthly(ordered["month"], ordered["actual"]).rolling(window=3, min_periods=3).mean()
+        if len(ma3) >= 2:
+          delta_ma3 = float(ma3.iloc[-1] - ma3.iloc[-2])
           if delta_ma3 > 0:
             rising_candidates.append((str(eco), delta_ma3))
       if rising_candidates:
@@ -467,8 +469,9 @@ body { font-family: 'Satoshi', 'Inter', sans-serif !important; }
         f'<div class="stat-pill" data-count="{n_openings}" data-suffix=" openings tracked">{n_openings} openings tracked</div>'
         f'<div class="stat-pill" data-count="{n_months}" data-suffix=" months of data">{n_months} months of data</div>'
         f'<div class="stat-pill" data-count="{high_conf_openings}" data-suffix=" high-confidence forecasts">{high_conf_openings} high-confidence forecasts</div>'
-        f'<div class="stat-pill">Latest observed month: {_esc(latest_observed_month or "unknown")}</div>'
-        '<div class="stat-pill">Completeness: not verified</div>'
+        f'<div class="stat-pill">Analysis up to: {_esc(recency["latest_accepted_month"] or "unknown")}</div>'
+        f'<div class="stat-pill">Latest observed month: {_esc(recency["latest_observed_month"] or "unknown")} '
+        f'({_esc((recency["data_completeness"] or "unverified").replace("_", " "))})</div>'
         '</div>'
         '<div class="signal-row">'
         f'<span class="signal-chip rise">↑ {_esc(trend_counts["rising"])} rising</span>'

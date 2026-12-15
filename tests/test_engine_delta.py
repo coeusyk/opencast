@@ -5,7 +5,7 @@ import chess
 import pandas as pd
 import pytest
 
-from src import engine_delta
+from src import data_quality, engine_delta
 
 # White has won a bishop for nothing. Black to move.
 WHITE_AHEAD = "e2e4,e7e5,g1f3,f8a3,b1a3"
@@ -20,7 +20,7 @@ def _fen(moves):
     return board.fen()
 
 
-def _fake_stockfish(white_scores):
+def _fake_stockfish(white_scores, version=16):
     """Stand-in with the real wrapper's rule: scores are the mover's unless turn_perspective is False."""
 
     class FakeStockfish:
@@ -36,29 +36,34 @@ def _fake_stockfish(white_scores):
             return {"type": kind, "value": -value if self.turn_perspective and black_to_move else value}
 
         def get_stockfish_major_version(self):
-            return 16
+            return version
 
     return FakeStockfish
 
 
 @pytest.fixture
 def run(tmp_path, monkeypatch):
-    def _run(openings, results, white_scores=None):
+    def _run(openings, results, white_scores=None, version=16):
         pd.DataFrame([
             {"eco": eco, "name": f"Opening {eco}", "moves": moves, "model_tier": 1}
             for eco, moves in openings.items()
         ]).to_csv(tmp_path / "catalog.csv", index=False)
+        # February is partial: White wins every game there, which must not count.
         pd.DataFrame(
-            [(eco, "2026-01", w, d, b, w / (w + d + b)) for eco, (w, d, b) in results.items()],
+            [(eco, "2026-01", w, d, b, w / (w + d + b)) for eco, (w, d, b) in results.items()]
+            + [(eco, "2026-02", 1000, 0, 0, 1.0) for eco in results],
             columns=["eco", "month", "white", "draws", "black", "white_win_rate"],
         ).to_csv(tmp_path / "ts.csv", index=False)
+        pd.DataFrame({"month": ["2026-01", "2026-02"], "status": ["accepted", "suspected_partial"]}).to_csv(
+            tmp_path / "month_quality.csv", index=False)
+        monkeypatch.setattr(data_quality, "QUALITY_CSV", tmp_path / "month_quality.csv")
         monkeypatch.setattr(engine_delta, "CATALOG_CSV", str(tmp_path / "catalog.csv"))
         monkeypatch.setattr(engine_delta, "PROCESSED_CSV", str(tmp_path / "ts.csv"))
         monkeypatch.setattr(engine_delta, "OUTPUT_DIR", str(tmp_path))
         monkeypatch.setattr(engine_delta, "OUTPUT_CSV", str(tmp_path / "out.csv"))
         if white_scores is not None:
             by_fen = {_fen(openings[eco]): score for eco, score in white_scores.items()}
-            monkeypatch.setattr(engine_delta, "Stockfish", _fake_stockfish(by_fen))
+            monkeypatch.setattr(engine_delta, "Stockfish", _fake_stockfish(by_fen, version))
         engine_delta.run_engine_delta()
         return pd.read_csv(tmp_path / "out.csv").set_index("eco")
 
@@ -106,8 +111,14 @@ def test_output_declares_its_version_and_engine(run):
         "human_loss_rate", "human_expected_score", "human_games", "delta", "interpretation",
         "engine", "schema_version",
     ]
-    assert out.loc["A00", "engine"] == "Stockfish 16, depth 20"
-    assert out.loc["A00", "schema_version"] == "2.0.0"
+    assert out.loc["A00", "engine"] == "Stockfish 16, depth 20, hash 256 MB, 1 thread"
+    assert out.loc["A00", "schema_version"] == "2.1.0"
+
+
+def test_another_engine_version_stops_the_stage(run, tmp_path):
+    with pytest.raises(RuntimeError, match="Stockfish 16 is required, found 17"):
+        run({"A00": "b2b4"}, {"A00": (1, 0, 1)}, {"A00": ("cp", 0)}, version=17)
+    assert not (tmp_path / "out.csv").exists()
 
 
 @pytest.mark.skipif(not os.path.exists(engine_delta.STOCKFISH_PATH), reason="no Stockfish binary")

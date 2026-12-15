@@ -9,7 +9,7 @@ const TEXT_PRIMARY = THEME.textPrimary || "#ededee";
 const TEXT_SECONDARY = THEME.textSecondary || "#8b8b8f";
 const BODY_FONT = THEME.bodyFont || "'Inter', system-ui, sans-serif";
 const FALLBACK_NARRATIVE = window.__OPENCAST_FALLBACK_NARRATIVE__ || "No analysis available yet.";
-const SCHEMA_VERSION = "2.0.0"; // must equal SCHEMA_VERSION in src/expected_score.py
+const SCHEMA_MAJOR = "2"; // major part of SCHEMA_VERSION in src/expected_score.py. Minor versions only add fields.
 const ENGINE_NUMBERS = ["engine_cp", "engine_reference_score", "human_win_rate", "human_draw_rate", "human_loss_rate", "human_expected_score", "human_games", "delta"];
 const TIER_TOOLTIP = "T1: >=1000 avg monthly games + >=24 months -> model-selected forecast + engine evaluation\nT2: 400-999 avg monthly games -> model-selected trend, no engine delta\nT3: <400 avg monthly games -> descriptive stats only";
 
@@ -62,6 +62,10 @@ function hexToRgba(hexColor, alpha) {
 	const g = parseInt(h.slice(2, 4), 16);
 	const b = parseInt(h.slice(4, 6), 16);
 	return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function isCompatible(record) {
+	return String(record.schema_version || "").split(".")[0] === SCHEMA_MAJOR;
 }
 
 function computeOlsTrend(actuals) {
@@ -386,14 +390,12 @@ function renderLinesDrivingTrend(data) {
 	box.appendChild(safeText("h3", "Lines Driving The Trend"));
 	const trackedMonth = (data.latest_tracked_month || "").slice(0, 7);
 	const linesMonth = lines[0] && lines[0].month ? String(lines[0].month).slice(0, 7) : "";
-	let asOf;
-	if (linesMonth && trackedMonth && linesMonth !== trackedMonth) {
-		asOf = `Top move choices by volume and 12-month win-rate movement. Move lines observed in ${linesMonth}; latest observed month for the opening is ${trackedMonth} (completeness not verified).`;
-	} else {
-		const asOfMonth = trackedMonth || linesMonth;
-		asOf = asOfMonth
-			? `Top move choices by volume and 12-month win-rate movement. Latest observed month: ${asOfMonth} (completeness not verified).`
-			: "Top move choices by volume and 12-month win-rate movement.";
+	const observedMonth = (data.latest_observed_month || "").slice(0, 7);
+	const month = linesMonth || trackedMonth;
+	let asOf = "Top move choices by volume and 12-month win-rate movement.";
+	if (month) asOf += ` Move lines are from ${month}.`;
+	if (month && observedMonth > month && data.data_completeness !== "accepted") {
+		asOf += ` Newer games exist up to ${observedMonth}, but that month is ${String(data.data_completeness || "unverified").replaceAll("_", " ")} and left out.`;
 	}
 	box.appendChild(setStyle(safeText("p", asOf), `margin:0.25rem 0 0.8rem;color:${TEXT_SECONDARY};font-size:0.8rem;`));
 	const table = document.createElement("table");
@@ -519,7 +521,7 @@ function renderOpening(eco, opening, openingLines) {
 	const narrativeBox = document.getElementById("opening-narrative");
 	const narrative = opening.narrative || FALLBACK_NARRATIVE;
 	// A cached page can meet data from another release, where delta may mean something else.
-	const isCurrent = opening.schema_version === SCHEMA_VERSION;
+	const isCurrent = isCompatible(opening);
 	if (!isCurrent || !narrative || narrative === FALLBACK_NARRATIVE || !String(narrative).trim()) {
 		narrativeBox.style.display = "none";
 	} else {

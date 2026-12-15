@@ -5,7 +5,7 @@ import math
 import pandas as pd
 import pytest
 
-from src import move_stats
+from src import data_quality, move_stats
 from src.dashboard.data_access import _top_lines_for_opening
 
 
@@ -14,8 +14,11 @@ def _move(uci, games, win_share):
     return {"uci": uci, "san": uci, "white": white, "draws": 0, "black": games - white}
 
 
-def _run(tmp_path, monkeypatch, months):
+def _run(tmp_path, monkeypatch, months, partial=()):
     """months: {"YYYY-MM": [moves]} for one opening."""
+    monkeypatch.setattr(data_quality, "QUALITY_CSV", tmp_path / "month_quality.csv")
+    status = ["suspected_partial" if m in partial else "accepted" for m in months]
+    pd.DataFrame({"month": list(months), "status": status}).to_csv(tmp_path / "month_quality.csv", index=False)
     monkeypatch.setattr(move_stats, "latest_complete_month", lambda: "2026-05")
     payload = {}
     for month, moves in months.items():
@@ -39,6 +42,14 @@ def test_no_change_without_the_month_a_year_earlier(tmp_path, monkeypatch):
     out = _run(tmp_path, monkeypatch, months | {"2026-03": [_move("e2e4", 1000, 0.5)]})
     assert pd.isna(out.loc[("e2e4", "2026-03"), "delta_wr_12m"])
     assert pd.isna(out.loc[("e2e4", "2026-03"), "delta_share_12m"])
+
+
+def test_partial_months_are_neither_shown_nor_compared_with(tmp_path, monkeypatch):
+    months = {m: [_move("e2e4", 1000, 0.5)] for m in ("2025-02", "2025-03", "2026-02", "2026-03", "2026-04")}
+    out = _run(tmp_path, monkeypatch, months, partial=("2025-03", "2026-04"))
+    assert [m for _, m in out.index] == ["2025-02", "2026-02", "2026-03"]
+    assert pd.notna(out.loc[("e2e4", "2026-02"), "delta_wr_12m"])
+    assert pd.isna(out.loc[("e2e4", "2026-03"), "delta_wr_12m"])
 
 
 def test_a_move_not_listed_a_year_earlier_has_no_change(tmp_path, monkeypatch):

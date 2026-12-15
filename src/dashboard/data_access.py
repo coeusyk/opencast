@@ -179,6 +179,7 @@ def _serialize_openings_data(
     long_tail_df: pd.DataFrame | None = None,
     move_stats_df: pd.DataFrame | None = None,
     trend_signals: dict | None = None,
+    recency: dict[str, dict] | None = None,
 ) -> dict[str, dict]:
     fallback_narrative = "No analysis available yet."
     # Narratives quote deltas, so text written for another schema version is withheld.
@@ -274,6 +275,7 @@ def _serialize_openings_data(
         if not cat_row.empty and "data_status" in cat_row.columns:
             data_status = str(cat_row["data_status"].iloc[0])
 
+        seen = (recency or {}).get(eco, {})
         sig = (trend_signals or {}).get(eco)
         latest_tracked_month = latest_month_str(row["month"] for row in actuals)
         lines_driving_trend = _top_lines_for_opening(move_stats_df, eco)
@@ -288,6 +290,8 @@ def _serialize_openings_data(
             "data_status": data_status,
             "actuals": actuals,
             "latest_tracked_month": latest_tracked_month,
+            "latest_observed_month": seen.get("latest_observed_month"),
+            "data_completeness": seen.get("data_completeness"),
             "forecast": forecast,
             "structural_breaks": structural_breaks,
             **engine_fields,

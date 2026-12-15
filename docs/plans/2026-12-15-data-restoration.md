@@ -18,6 +18,33 @@
 | Move table | 516 of 825 published lines compared months in which the move had fewer than 100 games. The largest "change" was -80 pp from 5 games. |
 | Lichess | The explorer needs a token without scopes. One request at a time, and at least one minute of waiting after a 429 (`lichess-org/api`). |
 
+## Probe of 15 December 2026
+
+10 authenticated requests with the new fetcher, the whole authorized budget: rating group 2000, blitz, host `explorer.lichess.ovh`, one request at a time. All 10 returned HTTP 200 on the first attempt, after 0.3 to 1.1 seconds. Nothing was written to `data/raw/`. "Share" is the number of games divided by all rated Lichess games of the month, relative to March 2026.
+
+| Opening | Month | Games now | Stored | Share | Result |
+|---|---|---|---|---|---|
+| B20 (Tier 1) | 2023-01 | 820,038 | 820,038 | | control: identical wins, draws and losses |
+| B20 | 2026-03 | 623,321 | 623,321 | 1.00 | control: identical |
+| B20 | 2026-04 | 607,607 | 314,418 | 0.98 | stored copy holds 52% |
+| B20 | 2026-05 | 621,445 | 240,080 | 0.99 | stored copy holds 39% |
+| B20 | 2026-06 | 589,258 | none | 0.98 | available now, returned no games in July |
+| B20 | 2026-11 | 594,259 | none | 0.90 | 14 days after the month ended, see below |
+| E16 (Tier 2) | 2026-03 | 780 | 780 | 1.00 | control: identical |
+| E16 | 2026-04 | 812 | 410 | 1.04 | stored copy holds 50% |
+| E16 | 2026-05 | 751 | 313 | 0.95 | stored copy holds 42% |
+| E16 | 2026-06 | 725 | none | 0.97 | available now |
+
+What this supports:
+
+- April and May 2026 were collected too early. They are not a lasting loss at Lichess, so fetching them again repairs them. June is available too.
+- The three control months are unchanged. This supports accepting the old data, although three answers cannot prove it for all 10,920.
+- For B20 the missing half hardly changed the score (0.5116 stored, 0.5112 now, in April). For the small E16 it did (0.502 stored, 0.515 now, in May).
+
+What it does not settle: November is 10% below March for B20. That can be an unfinished month or the slow decline of this opening's share, which fell from 0.79% to 0.69% of all games in three years. The 28-day rule stays, and the month has to be asked for again.
+
+**Repair that needs separate approval:** 280 openings for April to November 2026, 2,240 requests, about 55 minutes at the measured speed. The fetcher can be stopped and continued at any point.
+
 ## Data-quality contract
 
 The authoritative text is in `ARCHITECTURE.md`, "Data-quality contract". In short, each calendar month has one status:
@@ -41,11 +68,11 @@ Nothing is deleted because of its status. Excluded months stay gaps in the calen
 
 ## Work and pull requests
 
-- [ ] **Move tables (#56)**, branch `feat/restore-move-tables`: `src/move_stats.py`, `src/dashboard/builder.py`, `deploy.yml`.
+- [x] **Move tables (#56)**, branch `feat/restore-move-tables`: `src/move_stats.py`, `src/dashboard/builder.py`, `deploy.yml`.
 - [ ] **Fetcher, refresh policy, engine version and publication model (#54)**, branch `feat/fetcher-resilience`, independent of the others: `fetcher/`, `main.py`, `src/month_window.py`, `src/engine_delta.py`, `update.yml`.
-- [ ] **Data quality and eligibility (#55)**, branch `feat/data-quality`, built on the move tables: `src/data_quality.py` and every stage that models or pools months, plus regenerated outputs.
+- [x] **Data quality and eligibility (#55)**, branch `feat/data-quality`, built on the move tables: `src/data_quality.py` and every stage that models or pools months, plus regenerated outputs.
 - [ ] **Deterministic explanations (#57)**, branch `feat/explanations`, built on data quality: `src/explanations.py`, `src/report.py`, the dashboard.
-- [ ] **Probe** of at most 10 authenticated requests with the new fetcher, without writing to `data/raw/`.
+- [x] **Probe** of at most 10 authenticated requests with the new fetcher, without writing to `data/raw/`.
 - [ ] One final review of the whole change, then the pull requests.
 
 ## Outside this plan
@@ -55,3 +82,9 @@ Evaluation of the forecasts, the structural-break method, duplicate catalog entr
 ## Progress and verification
 
 - **Move tables:** 13 new tests, all seen failing or guarding existing behaviour before the change. All 566 published lines now compare the right months with at least 100 games on both sides. A build from committed files contains the tables, and stops when the table is missing.
+- **Data quality:** 39 months accepted, April and May 2026 suspected partial, June to November 2026 missing. No tier changes. The outputs were built again from accepted months, with these effects:
+  - Forecasts start after March 2026 instead of May. 9 Tier 2 series with gaps use the mean with low confidence. The models of the other 271 stay the same.
+  - Trend labels change for 73 of 280 openings (now 29 rising, 24 falling, 227 stable), and openings with a structural break go from 51 to 37. Both came in part from the two partial months.
+  - All 216 engine scores are identical. Deltas move by 0.01 pp in the median and 0.07 pp at most, no label changes, and the order is the same (rank correlation 0.99996).
+  - 725 move lines are published instead of 566, because March 2026 has enough games where May did not.
+- **Found on the way, not changed:** the model choice file is older than the rule in `src/model_selection.py`, see ARCHITECTURE.md, "Data-quality contract", "Model choice".

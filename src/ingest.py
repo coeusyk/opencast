@@ -7,7 +7,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .month_window import earliest_tracked_month, latest_complete_month
+from .data_quality import accepted_only
+from .month_window import earliest_tracked_month, latest_complete_month, month_index
 
 _HERE = os.path.dirname(__file__)
 RAW_DIR = os.path.join(_HERE, "..", "data", "raw")
@@ -73,14 +74,15 @@ def _compute_long_tail_stats(df: pd.DataFrame) -> pd.DataFrame:
         if grp.empty:
             continue
 
-        last12 = grp.tail(12)
+        position = month_index(grp["month"])
+        last12 = grp[position > position[-1] - 12]
         last_year_win_rate    = float(last12["white_win_rate"].mean())
         total_games_last_year = int(last12["total"].sum())
 
         # Slope for trend direction
         y = last12["white_win_rate"].values.astype(float)
         if len(y) >= 2:
-            x = np.arange(len(y), dtype=float)
+            x = month_index(last12["month"])
             slope = float(np.polyfit(x, y, 1)[0])
         else:
             slope = 0.0
@@ -160,7 +162,7 @@ def ingest() -> pd.DataFrame:
 
     # Write long-tail stats
     os.makedirs(os.path.dirname(LONG_TAIL_CSV), exist_ok=True)
-    long_tail_df = _compute_long_tail_stats(df)
+    long_tail_df = _compute_long_tail_stats(accepted_only(df))
     long_tail_df.to_csv(LONG_TAIL_CSV, index=False)
     print(f"Long-tail stats written -> {LONG_TAIL_CSV}  ({len(long_tail_df)} rows)")
 

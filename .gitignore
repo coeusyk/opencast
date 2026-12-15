@@ -8,6 +8,7 @@ LICHESS_TOKEN
 # Generated data — ignore most, but explicitly allow tracked outputs
 # First, ignore broadly
 data/processed/*.csv
+!data/processed/month_quality.csv
 data/output/*.csv
 data/output/*.json
 data/output/*.html

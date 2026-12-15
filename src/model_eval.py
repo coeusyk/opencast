@@ -24,6 +24,9 @@ from statsmodels.tsa.holtwinters import ExponentialSmoothing
 import pmdarima as pm
 import warnings
 
+from .data_quality import accepted_only
+from .month_window import has_gaps
+
 warnings.filterwarnings("ignore")
 
 _HERE = os.path.dirname(__file__)
@@ -137,7 +140,7 @@ def run_model_eval(
 
     Writes summary CSV with columns: eco, model_name, horizon, mae_pp, rmse_pp, coverage_95, n_samples
     """
-    df = pd.read_csv(ts_csv)
+    df = accepted_only(pd.read_csv(ts_csv))
     catalog = pd.read_csv(catalog_csv)
 
     missing_ts = REQUIRED_TS_COLUMNS - set(df.columns)
@@ -164,6 +167,10 @@ def run_model_eval(
 
         if n_total < min_history_months:
             log.info("%s: only %d points (< %d), skipping", eco, n_total, min_history_months)
+            continue
+
+        if has_gaps(eco_df["month"]):
+            log.info("%s: months are missing in between, skipping (the forecast uses the mean)", eco)
             continue
 
         y = np.asarray(eco_df["white_win_rate"].values, dtype=float)

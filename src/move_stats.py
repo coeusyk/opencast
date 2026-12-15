@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from .data_quality import accepted_only
 from .month_window import earliest_tracked_month, latest_complete_month, filter_dataframe_to_tracked_window
 
 _HERE = Path(__file__).resolve().parent
@@ -26,7 +27,7 @@ def _require_months_dict(file_data: dict, fpath: Path) -> dict:
 
 
 def run_move_stats(raw_dir: Path = RAW_DIR, output_csv: Path = OUTPUT_CSV) -> pd.DataFrame:
-    """Build per-move monthly stats. Columns: see SCHEMAS.md.
+    """Build per-move monthly stats from accepted months. Columns: see SCHEMAS.md.
 
     The 12-month changes compare a month with the same month a year earlier and
     are empty when that month or the move in it is not stored. The win-rate
@@ -116,7 +117,7 @@ def run_move_stats(raw_dir: Path = RAW_DIR, output_csv: Path = OUTPUT_CSV) -> pd
         print(f"Move stats written -> {output_csv}  (0 rows)")
         return empty
 
-    df = pd.DataFrame(rows)
+    df = accepted_only(pd.DataFrame(rows))
     df["month_dt"] = pd.to_datetime(df["month"], format="%Y-%m", errors="coerce")
     df = df.dropna(subset=["month_dt"]).copy()
 
