@@ -10,10 +10,11 @@ from datetime import datetime, timezone
 import pandas as pd
 
 from .expected_score import SCHEMA_VERSION, read_engine_delta
-from .month_window import latest_month_str
+from .month_window import latest_observed_month
 
 _HERE = os.path.dirname(__file__)
 FORECASTS_CSV = os.path.join(_HERE, "..", "data", "output", "forecasts.csv")
+PROCESSED_CSV = os.path.join(_HERE, "..", "data", "processed", "openings_ts.csv")
 ENGINE_CSV    = os.path.join(_HERE, "..", "data", "output", "engine_delta.csv")
 FINDINGS_DIR  = os.path.join(_HERE, "..", "findings")
 OUTPUT_MD     = os.path.join(FINDINGS_DIR, "findings.md")
@@ -92,13 +93,13 @@ def _groq_call(client, prompt: str, max_tokens: int = 1500) -> str | None:
     return None
 
 
-def _template_finding(row: pd.Series, trend: str, latest_month: str) -> str:
+def _template_finding(row: pd.Series, trend: str, trend_end: str) -> str:
     """Templated finding for one row of engine_delta.csv. The trend is fitted to observed months."""
     return (
         f"White's observed expected score is {row['human_expected_score'] * 100:.1f}%, against an engine "
         f"reference score of {row['engine_reference_score'] * 100:.1f}%, a gap of {row['delta'] * 100:+.2f} pp. "
         f"The {row['interpretation']}. "
-        f"Observed results show a {trend} win-rate trend up to {latest_month}."
+        f"Observed results show a {trend} win-rate trend up to {trend_end}."
     )
 
 
@@ -331,7 +332,9 @@ def run_report() -> None:
 
     # The newest month with observations. Nothing checks that its games are all
     # there, so completeness is always reported separately.
-    latest_month = (latest_month_str(forecasts.loc[~forecasts["is_forecast"], "month"]) or "unknown")[:7]
+    latest_month = latest_observed_month(pd.read_csv(PROCESSED_CSV)) or "unknown"
+    # An opening can end earlier, so each trend is dated by its own series.
+    trend_ends = forecasts[~forecasts["is_forecast"]].groupby("eco")["month"].max().str[:7]
     now = datetime.now(timezone.utc)
     provenance = {
         "schema_version": SCHEMA_VERSION,
@@ -363,7 +366,7 @@ def run_report() -> None:
     # ── Per-opening findings ─────────────────────────────────────────────────
     findings: list[str] = []
     for _, row in delta_df.sort_values("delta", ascending=False).iterrows():
-        text = _template_finding(row, directions.get(row["eco"], "stable"), latest_month)
+        text = _template_finding(row, directions.get(row["eco"], "stable"), trend_ends.get(row["eco"], latest_month))
         findings.append(f"### {row['eco']}: {row['opening_name']}\n\n{text}")
 
     # ── Build FINDINGS.md content ────────────────────────────────────────────

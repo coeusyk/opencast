@@ -1,0 +1,77 @@
+"""Browser checks for the engine box on the opening page when analytical fields are missing or incompatible."""
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import pytest
+
+from src.dashboard.pages.opening_template import render_opening_template
+from src.expected_score import SCHEMA_VERSION
+
+sync_api = pytest.importorskip("playwright.sync_api")
+
+ASSETS = Path(__file__).resolve().parent.parent / "src" / "assets"
+ORIGIN = "http://opencast.test"
+
+RECORD = {
+    "schema_version": SCHEMA_VERSION, "name": "Sicilian Defense", "eco_group": "B", "model_tier": 1, "data_status": "ok",
+    "actuals": [{"month": f"2026-0{m}", "win_rate": 0.48} for m in range(1, 6)], "forecast": [],
+    "structural_breaks": [], "lines_driving_trend": [], "trend_direction": "stable", "trend_confidence": "low",
+    "narrative": "Text about the gap.", "engine_cp": 44, "engine_reference_score": 0.5404, "human_win_rate": 0.48,
+    "human_draw_rate": 0.06, "human_loss_rate": 0.46, "human_expected_score": 0.51, "human_games": 1000,
+    "delta": -0.0304, "interpretation": "human score is close to the engine reference",
+}
+
+
+@pytest.fixture
+def open_page():
+    with sync_api.sync_playwright() as p:
+        browser = p.chromium.launch()
+
+        def _open(record):
+            def serve(route):
+                path = urlsplit(route.request.url).path
+                name = path.rsplit("/", 1)[-1]
+                files = [ASSETS / name, ASSETS / "vendor" / name]
+                if not route.request.url.startswith(ORIGIN):
+                    route.fulfill(content_type="text/javascript", body="window.Plotly = { newPlot() {} };")
+                elif name == "opening.html":
+                    route.fulfill(content_type="text/html", body=render_opening_template())
+                elif name == "openings_data.json":
+                    route.fulfill(json={"B20": record})
+                elif name == "opening_lines.json":
+                    route.fulfill(json={})
+                elif any(f.is_file() for f in files):
+                    route.fulfill(path=next(f for f in files if f.is_file()))
+                else:
+                    route.fulfill(status=404)
+
+            page = browser.new_page()
+            page.route("**/*", serve)
+            page.goto(f"{ORIGIN}/opening.html?eco=B20")
+            page.wait_for_function("document.getElementById('opening-title').textContent.includes('Sicilian')")
+            page.wait_for_load_state("networkidle")
+            return page
+
+        yield _open
+        browser.close()
+
+
+def test_engine_box_shows_a_current_record(open_page):
+    page = open_page(RECORD)
+    text = page.locator("#engine-box").inner_text()
+    assert "Engine reference score: 54.0%" in text
+    assert "51.0%" in text
+    assert "Gap: -3.04 pp" in text
+    assert page.locator("#opening-narrative").is_visible()
+
+
+@pytest.mark.parametrize("change", [
+    {"engine_reference_score": None}, {"human_games": None}, {"delta": "n/a"},
+    {"schema_version": None}, {"schema_version": "1.0.0"}, {"schema_version": "3.0.0"},
+], ids=str)
+def test_engine_box_is_hidden_for_missing_or_incompatible_fields(open_page, change):
+    record = {k: v for k, v in {**RECORD, **change}.items() if v is not None}  # None removes the field
+    page = open_page(record)
+    assert not page.locator("#engine-box").is_visible()
+    assert "NaN" not in page.locator("body").inner_text()
+    assert page.locator("#opening-narrative").is_visible() == ("schema_version" not in change)

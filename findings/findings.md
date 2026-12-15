@@ -1,6 +1,6 @@
 # OpenCast Findings
 
-*Generated: 2026-12-15 13:59 UTC*
+*Generated: 2026-12-15 14:06 UTC*
 
 *Latest observed month: 2026-05 (completeness not verified)*
 
@@ -91,7 +91,7 @@ White's observed expected score is 54.3%, against an engine reference score of 5
 White's observed expected score is 51.3%, against an engine reference score of 47.9%, a gap of +3.43 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
 ### D24: Queen's Gambit Accepted
 
-White's observed expected score is 56.5%, against an engine reference score of 53.0%, a gap of +3.42 pp. The human score is close to the engine reference. Observed results show a falling win-rate trend up to 2026-05.
+White's observed expected score is 56.5%, against an engine reference score of 53.0%, a gap of +3.42 pp. The human score is close to the engine reference. Observed results show a falling win-rate trend up to 2026-04.
 ### A05: King's Indian Attack
 
 White's observed expected score is 54.7%, against an engine reference score of 51.3%, a gap of +3.38 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
@@ -181,7 +181,7 @@ White's observed expected score is 53.4%, against an engine reference score of 5
 White's observed expected score is 53.4%, against an engine reference score of 51.8%, a gap of +1.56 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
 ### C58: Italian Game: Two Knights Defense
 
-White's observed expected score is 50.3%, against an engine reference score of 48.8%, a gap of +1.49 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
+White's observed expected score is 50.3%, against an engine reference score of 48.8%, a gap of +1.49 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-04.
 ### D91: Grünfeld Defense: Three Knights Variation, Petrosian System
 
 White's observed expected score is 51.9%, against an engine reference score of 50.5%, a gap of +1.45 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
@@ -214,7 +214,7 @@ White's observed expected score is 53.2%, against an engine reference score of 5
 White's observed expected score is 54.3%, against an engine reference score of 53.1%, a gap of +1.19 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
 ### E98: King's Indian Defense: Orthodox Variation, Classical System
 
-White's observed expected score is 56.9%, against an engine reference score of 55.8%, a gap of +1.08 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
+White's observed expected score is 56.9%, against an engine reference score of 55.8%, a gap of +1.08 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-04.
 ### A31: English Opening: Symmetrical Variation, Anti-Benoni Variation
 
 White's observed expected score is 52.0%, against an engine reference score of 51.0%, a gap of +1.00 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
@@ -235,7 +235,7 @@ White's observed expected score is 52.4%, against an engine reference score of 5
 White's observed expected score is 53.6%, against an engine reference score of 52.8%, a gap of +0.80 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
 ### E51: Nimzo-Indian Defense: Normal Variation, Ragozin Variation
 
-White's observed expected score is 52.0%, against an engine reference score of 51.2%, a gap of +0.79 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
+White's observed expected score is 52.0%, against an engine reference score of 51.2%, a gap of +0.79 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-04.
 ### E40: Nimzo-Indian Defense: Rubinstein System
 
 White's observed expected score is 52.0%, against an engine reference score of 51.2%, a gap of +0.77 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
@@ -334,7 +334,7 @@ White's observed expected score is 51.8%, against an engine reference score of 5
 White's observed expected score is 50.9%, against an engine reference score of 51.4%, a gap of -0.53 pp. The human score is close to the engine reference. Observed results show a rising win-rate trend up to 2026-05.
 ### E70: King's Indian Defense: Accelerated Averbakh Variation
 
-White's observed expected score is 52.8%, against an engine reference score of 53.3%, a gap of -0.55 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
+White's observed expected score is 52.8%, against an engine reference score of 53.3%, a gap of -0.55 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-04.
 ### C44: King's Pawn Game
 
 White's observed expected score is 52.2%, against an engine reference score of 52.9%, a gap of -0.67 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
@@ -394,7 +394,7 @@ White's observed expected score is 51.1%, against an engine reference score of 5
 White's observed expected score is 50.2%, against an engine reference score of 51.9%, a gap of -1.75 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
 ### D09: Queen's Gambit Declined: Albin Countergambit, Fianchetto Variation
 
-White's observed expected score is 54.4%, against an engine reference score of 56.2%, a gap of -1.79 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
+White's observed expected score is 54.4%, against an engine reference score of 56.2%, a gap of -1.79 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-04.
 ### B38: Sicilian Defense: Accelerated Dragon, Maróczy Bind
 
 White's observed expected score is 53.8%, against an engine reference score of 55.6%, a gap of -1.82 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
@@ -436,10 +436,10 @@ White's observed expected score is 51.5%, against an engine reference score of 5
 White's observed expected score is 51.0%, against an engine reference score of 53.2%, a gap of -2.25 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
 ### D18: Slav Defense: Czech Variation, Classical System
 
-White's observed expected score is 50.3%, against an engine reference score of 52.7%, a gap of -2.34 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
+White's observed expected score is 50.3%, against an engine reference score of 52.7%, a gap of -2.34 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-04.
 ### C97: Ruy Lopez: Closed, Chigorin Defense
 
-White's observed expected score is 52.8%, against an engine reference score of 55.2%, a gap of -2.39 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
+White's observed expected score is 52.8%, against an engine reference score of 55.2%, a gap of -2.39 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-04.
 ### C90: Ruy Lopez: Closed
 
 White's observed expected score is 51.9%, against an engine reference score of 54.4%, a gap of -2.47 pp. The human score is close to the engine reference. Observed results show a stable win-rate trend up to 2026-05.
@@ -628,7 +628,7 @@ White's observed expected score is 49.2%, against an engine reference score of 5
 White's observed expected score is 48.7%, against an engine reference score of 55.7%, a gap of -6.97 pp. The human score is below the engine reference. Observed results show a stable win-rate trend up to 2026-05.
 ### B78: Sicilian Defense: Dragon Variation, Yugoslav Attack
 
-White's observed expected score is 48.1%, against an engine reference score of 55.1%, a gap of -7.01 pp. The human score is below the engine reference. Observed results show a stable win-rate trend up to 2026-05.
+White's observed expected score is 48.1%, against an engine reference score of 55.1%, a gap of -7.01 pp. The human score is below the engine reference. Observed results show a stable win-rate trend up to 2026-04.
 ### B43: Sicilian Defense: Kan Variation, Knight Variation
 
 White's observed expected score is 46.4%, against an engine reference score of 53.4%, a gap of -7.05 pp. The human score is below the engine reference. Observed results show a rising win-rate trend up to 2026-05.

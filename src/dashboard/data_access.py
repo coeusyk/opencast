@@ -9,6 +9,7 @@ from ..month_window import filter_dataframe_to_tracked_window, latest_month_str
 _SRC_ROOT = os.path.dirname(os.path.dirname(__file__))
 _REPO_ROOT = os.path.dirname(_SRC_ROOT)
 FORECASTS_CSV = os.path.join(_REPO_ROOT, "data", "output", "forecasts.csv")
+PROCESSED_CSV = os.path.join(_REPO_ROOT, "data", "processed", "openings_ts.csv")
 ENGINE_CSV = os.path.join(_REPO_ROOT, "data", "output", "engine_delta.csv")
 CATALOG_CSV = os.path.join(_REPO_ROOT, "data", "openings_catalog.csv")
 FINDINGS_JSON = os.path.join(_REPO_ROOT, "findings", "findings.json")
@@ -286,6 +287,8 @@ def _serialize_openings_data(
             "forecast": forecast,
             "structural_breaks": structural_breaks,
             **engine_fields,
+            # Cached 1.x pages hide their engine box only when this field is null.
+            "p_engine": None,
             "narrative": str(narrative) if narrative is not None else fallback_narrative,
             "trend_direction": sig.direction if sig else "stable",
             "trend_slope_per_month": sig.slope_per_month if sig else 0.0,

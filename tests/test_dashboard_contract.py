@@ -1,5 +1,6 @@
 """The dashboard shows what the pipeline computed, under the names opencast-spec.yaml documents."""
 import json
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -14,6 +15,7 @@ from src.dashboard.pages.engine import render_engine
 from src.dashboard.pages.families import render_families
 from src.dashboard.pages.overview import render_overview
 from src.expected_score import SCHEMA_VERSION, engine_reference_score, read_engine_delta
+from src.month_window import latest_observed_month
 
 SPEC = yaml.safe_load((Path(__file__).resolve().parent.parent / "opencast-spec.yaml").read_text(encoding="utf-8"))
 
@@ -46,7 +48,7 @@ def _serialize(**kwargs):
 def _pages():
     data = _serialize()
     return {
-        "overview": render_overview(FORECASTS, ENGINE, None, openings_data=data),
+        "overview": render_overview(FORECASTS, ENGINE, None, openings_data=data, latest_observed_month="2026-06"),
         "engine": render_engine(data),
         "families": render_families(FORECASTS, engine_df=ENGINE, catalog=CATALOG, openings_data=data),
     }
@@ -109,9 +111,29 @@ def test_narratives_from_another_schema_version_are_withheld():
     assert _serialize(narratives=unstamped)["B20"]["narrative"] == "No analysis available yet."
 
 
+def test_latest_observed_month_comes_from_observed_games():
+    # The forecast series ends in May. June has games, July has none.
+    observed = pd.DataFrame({"month": ["2026-05", "2026-06", "2026-07"], "total": [900, 450, 0]})
+    assert latest_observed_month(observed) == "2026-06"
+    assert latest_observed_month(observed.iloc[:0]) is None
+
+
+def test_overview_sections_are_labelled_by_their_headings():
+    html = _pages()["overview"]
+    labels = re.findall(r'<section class="analysis-section[^"]*" aria-labelledby="([^"]+)"', html)
+    assert len(labels) == html.count('<section class="analysis-section') == len(set(labels)) == 3
+    for label in labels:
+        assert f'<h2 class="section-title" id="{label}">' in html
+
+
+def test_old_cached_pages_find_no_engine_comparison():
+    # The 1.x detail page showed its engine box unless p_engine was null, and an absent field read as "NaN%".
+    assert all(record["p_engine"] is None for record in _serialize().values())
+
+
 def test_latest_observed_month_is_not_presented_as_complete():
     html = _pages()["overview"]
-    assert "Latest observed month: 2026-05" in html
+    assert "Latest observed month: 2026-06" in html
     assert "Completeness: not verified" in html
     assert "Last updated" not in html
 

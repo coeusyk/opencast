@@ -374,7 +374,7 @@ All values are from White's side.
 
 **Labels.** Above +0.04 the human score is "above the engine reference", below -0.04 it is "below", and otherwise it is "close to" it. The labels describe the gap and do not explain it.
 
-**Missing data.** An opening without human games has no row in the CSV and `null` in the dashboard JSON. Months under `min_monthly_games` are left out before pooling. `latest_observed_month` is the newest month with any observations. It is not a statement about completeness, which is published separately as `data_completeness: "unverified"` because no stage checks it yet. April and May 2026, for example, hold about half and a third of the usual number of games.
+**Missing data.** An opening without human games has no row in the CSV and `null` in the dashboard JSON. Months under `min_monthly_games` are left out before pooling. `latest_observed_month` is the newest month with games in `openings_ts.csv`, never a month from the forecast output. A single opening can end earlier, so trend statements are dated by that opening's own series. It is not a statement about completeness, which is published separately as `data_completeness: "unverified"` because no stage checks it yet. April and May 2026, for example, hold about half and a third of the usual number of games.
 
 **Where the curve comes from.** It is the Lichess winning-chances curve. [lichess-org/lila pull request 11148](https://github.com/lichess-org/lila/pull/11148) (July 2022) states that the coefficient was fitted with `scipy.optimize.curve_fit` on 75,000 positions from rapid games rated 2300 and above. The limit of 1000 centipawns is also Lichess's.
 
@@ -441,7 +441,7 @@ OUTPUT : findings/findings.md
 { "schema_version": "2.0.0", "generated_at": "...", "latest_observed_month": "...", "data_completeness": "unverified",
   "per_opening": { "B20": "narrative text ...", ... } }
 ```
-Narratives and findings quote deltas. The dashboard ignores either file without the current `schema_version`, and the report stage replaces an outdated `narratives.json` with an empty one. An opening without an engine comparison is passed to the prompt as `null`, never as a zero gap.
+Narratives and findings quote deltas. The dashboard ignores either file without the current `schema_version`. The opening page does the same in the browser: it hides the engine box and the analysis text when the record has another version, and the engine box when a number is missing. Records also carry `p_engine: null`, so that a 1.x page still in a browser cache hides its engine box. The report stage replaces an outdated `narratives.json` with an empty one. An opening without an engine comparison is passed to the prompt as `null`, never as a zero gap.
 
 ---
 

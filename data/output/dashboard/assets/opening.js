@@ -9,6 +9,8 @@ const TEXT_PRIMARY = THEME.textPrimary || "#ededee";
 const TEXT_SECONDARY = THEME.textSecondary || "#8b8b8f";
 const BODY_FONT = THEME.bodyFont || "'Inter', system-ui, sans-serif";
 const FALLBACK_NARRATIVE = window.__OPENCAST_FALLBACK_NARRATIVE__ || "No analysis available yet.";
+const SCHEMA_VERSION = "2.0.0"; // must equal SCHEMA_VERSION in src/expected_score.py
+const ENGINE_NUMBERS = ["engine_cp", "engine_reference_score", "human_win_rate", "human_draw_rate", "human_loss_rate", "human_expected_score", "human_games", "delta"];
 const TIER_TOOLTIP = "T1: >=1000 avg monthly games + >=24 months -> model-selected forecast + engine evaluation\nT2: 400-999 avg monthly games -> model-selected trend, no engine delta\nT3: <400 avg monthly games -> descriptive stats only";
 
 function safeText(tag, text, attrs) {
@@ -518,7 +520,9 @@ function renderOpening(eco, opening, openingLines) {
 	}
 	const narrativeBox = document.getElementById("opening-narrative");
 	const narrative = opening.narrative || FALLBACK_NARRATIVE;
-	if (!narrative || narrative === FALLBACK_NARRATIVE || !String(narrative).trim()) {
+	// A cached page can meet data from another release, where delta may mean something else.
+	const isCurrent = opening.schema_version === SCHEMA_VERSION;
+	if (!isCurrent || !narrative || narrative === FALLBACK_NARRATIVE || !String(narrative).trim()) {
 		narrativeBox.style.display = "none";
 	} else {
 		narrativeBox.style.display = "";
@@ -579,8 +583,7 @@ function renderOpening(eco, opening, openingLines) {
 	}
 	const isNarrow = window.matchMedia("(max-width: 760px)").matches;
 	Plotly.newPlot("opening-chart", traces, { xaxis: { title: isNarrow ? "" : "Month", gridcolor: GRID_COLOR, zerolinecolor: GRID_COLOR, tickfont: { color: TEXT_SECONDARY, size: isNarrow ? 10 : 12 }, tickangle: isNarrow ? -35 : 0 }, yaxis: { title: isNarrow ? "" : "Win Rate", gridcolor: GRID_COLOR, zerolinecolor: GRID_COLOR, tickfont: { color: TEXT_SECONDARY, size: isNarrow ? 10 : 12 } }, plot_bgcolor: PANEL_BG, paper_bgcolor: PANEL_BG, font: { family: BODY_FONT, color: TEXT_PRIMARY }, margin: isNarrow ? { t: 36, r: 8, b: 52, l: 40 } : { t: 36, r: 20, b: 52, l: 56 }, legend: { orientation: "h", x: 0, y: 1.0, xanchor: "left", yanchor: "bottom", font: { size: 11, color: TEXT_SECONDARY }, bgcolor: "rgba(0,0,0,0)", borderwidth: 0, itemwidth: 30 } }, { responsive: true, scrollZoom: false, displayModeBar: false });
-	const hasEngine = opening.engine_cp != null && opening.engine_reference_score != null && opening.human_expected_score != null && opening.delta != null;
-	if (!hasEngine) {
+	if (!isCurrent || !ENGINE_NUMBERS.every((field) => Number.isFinite(opening[field]))) {
 		engineBox.style.display = "none";
 		engineBox.innerHTML = "";
 		return;

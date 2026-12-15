@@ -4,7 +4,6 @@ from urllib.parse import quote
 import pandas as pd
 
 from ..charts import _build_panel1_figure, _build_panel2_figure, _build_panel3_figure
-from ...month_window import latest_month_str
 from ..data_access import CATALOG_CSV
 from ..shell import _nav_html, _page_shell
 
@@ -19,6 +18,7 @@ def render_overview(
     findings_json: dict | None,
   trend_signals: dict | None = None,
   openings_data: dict | None = None,
+  latest_observed_month: str | None = None,
 ) -> str:
     """Render data/output/dashboard/index.html."""
     n_openings = int(engine_df["eco"].nunique()) if not engine_df.empty else 0
@@ -29,7 +29,6 @@ def render_overview(
     if not fc_only.empty and "forecast_quality" in fc_only.columns and "eco" in fc_only.columns:
         eco_quality = fc_only.dropna(subset=["eco"]).groupby("eco", as_index=False)["forecast_quality"].first()
         high_conf_openings = int(eco_quality["forecast_quality"].astype(str).str.lower().eq("high").sum())
-    latest_month = latest_month_str(actuals_only["month"]) if n_months else None
 
     panels = (findings_json or {}).get("panels", {})
     fc_insight = panels.get("forecast", {}).get("insight", "")
@@ -468,7 +467,7 @@ body { font-family: 'Satoshi', 'Inter', sans-serif !important; }
         f'<div class="stat-pill" data-count="{n_openings}" data-suffix=" openings tracked">{n_openings} openings tracked</div>'
         f'<div class="stat-pill" data-count="{n_months}" data-suffix=" months of data">{n_months} months of data</div>'
         f'<div class="stat-pill" data-count="{high_conf_openings}" data-suffix=" high-confidence forecasts">{high_conf_openings} high-confidence forecasts</div>'
-        f'<div class="stat-pill">Latest observed month: {_esc((latest_month or "—")[:7])}</div>'
+        f'<div class="stat-pill">Latest observed month: {_esc(latest_observed_month or "unknown")}</div>'
         '<div class="stat-pill">Completeness: not verified</div>'
         '</div>'
         '<div class="signal-row">'
@@ -494,11 +493,12 @@ body { font-family: 'Satoshi', 'Inter', sans-serif !important; }
 
     def _section(eyebrow: str, title: str, body_text: str, chart_html: str, reverse: bool = False) -> str:
         cls = "analysis-section reverse" if reverse else "analysis-section"
+        heading_id = eyebrow.lower().replace(" ", "-") + "-title"
         return (
-            f'<section class="{cls}">'
+            f'<section class="{cls}" aria-labelledby="{heading_id}">'
             '<div class="section-copy">'
             f'<p class="section-eyebrow">{_esc(eyebrow)}</p>'
-            f'<h2 class="section-title">{_esc(title or eyebrow)}</h2>'
+            f'<h2 class="section-title" id="{heading_id}">{_esc(title or eyebrow)}</h2>'
             f'<p class="section-body">{_esc(body_text)}</p>'
             '</div>'
             f'<div class="section-chart">{chart_html}</div>'

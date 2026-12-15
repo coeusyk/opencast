@@ -38,10 +38,16 @@ def run(tmp_path, monkeypatch):
          "is_forecast": m > 5, "structural_break": False}
         for eco in ("A00", "B00", "C00") for m in range(1, 9)  # C00 has no engine comparison
     ]).to_csv(tmp_path / "forecasts.csv", index=False)
+    # D00 was observed in June but is not forecast. July has a row without any games.
+    pd.DataFrame([
+        {"eco": "A00", "month": "2026-05", "total": 900}, {"eco": "D00", "month": "2026-06", "total": 450},
+        {"eco": "A00", "month": "2026-07", "total": 0},
+    ]).to_csv(tmp_path / "ts.csv", index=False)
     (tmp_path / "narratives.json").write_text(
         json.dumps({"per_opening": {"A00": "Old claim.", "B00": "Old claim."}}), encoding="utf-8")
 
     monkeypatch.setattr(report, "FORECASTS_CSV", str(tmp_path / "forecasts.csv"))
+    monkeypatch.setattr(report, "PROCESSED_CSV", str(tmp_path / "ts.csv"))
     monkeypatch.setattr(report, "ENGINE_CSV", str(tmp_path / "engine.csv"))
     monkeypatch.setattr(report, "CATALOG_CSV", str(tmp_path / "missing.csv"))
     monkeypatch.setattr(report, "FINDINGS_DIR", str(tmp_path))
@@ -60,14 +66,14 @@ def run(tmp_path, monkeypatch):
     return _run
 
 
-def test_findings_report_the_month_of_the_data_and_its_status(run):
+def test_findings_report_the_latest_month_with_observed_games_and_its_status(run):
     markdown, findings, _ = run()
     findings = json.loads(findings)
-    assert findings["latest_observed_month"] == "2026-05"
+    assert findings["latest_observed_month"] == "2026-06"
     assert findings["data_completeness"] == "unverified"
     assert findings["schema_version"] == SCHEMA_VERSION
     assert "month" not in findings
-    assert "Latest observed month: 2026-05 (completeness not verified)" in markdown
+    assert "Latest observed month: 2026-06 (completeness not verified)" in markdown
 
 
 def test_findings_keep_observed_and_reference_scores_apart(run):
@@ -83,7 +89,7 @@ def test_findings_make_no_unsupported_claims(run):
         assert claim not in text
 
 
-def test_trends_are_dated_by_the_data_and_not_by_the_run(run):
+def test_trends_are_dated_by_their_own_series(run):
     text = " ".join(run()[:2])
     assert "stable win-rate trend up to 2026-05" in text
     assert "next three months" not in text

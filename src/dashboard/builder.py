@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 from ..expected_score import read_engine_delta
-from ..month_window import filter_dataframe_to_tracked_window
+from ..month_window import filter_dataframe_to_tracked_window, latest_observed_month
 from .data_access import (
     ASSETS_DIR,
     CATALOG_CSV,
@@ -16,6 +16,7 @@ from .data_access import (
     MOVE_STATS_CSV,
     OPENING_LINES_JSON,
     OUTPUT_DIR,
+    PROCESSED_CSV,
     _load_findings_json,
     _load_narratives_json,
     _safe_read_forecasts,
@@ -103,6 +104,7 @@ def run_visualizer() -> None:
         findings,
         trend_signals=trend_signals,
         openings_data=openings_data,
+        latest_observed_month=latest_observed_month(pd.read_csv(PROCESSED_CSV)),
     )
     overview_path = os.path.join(OUTPUT_DIR, "index.html")
     Path(overview_path).write_text(overview_html, encoding="utf-8")

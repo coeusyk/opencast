@@ -148,6 +148,14 @@ components:
             Neutral text label for delta, with a threshold of 4 percentage points
             (e.g. "human score is above the engine reference").
 
+        p_engine:
+          type: "null"
+          deprecated: true
+          description: >
+            1.x field, always null. A 1.x page still in a browser cache then
+            hides its engine box instead of showing "NaN%". Can be dropped in
+            the release after 2.0.0.
+
         # Trend signal fields (from trend_classifier.TrendSignal)
         trend_direction:
           type: string
