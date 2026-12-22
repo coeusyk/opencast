@@ -81,6 +81,12 @@
 }
 .nav-link:hover, .nav-link.active { color: var(--text-primary); }
 .plotly-graph-div { touch-action: pan-y; }
+.frozen-note {
+  margin: 0; padding: 0.55rem 1rem;
+  background: var(--surface-2); border-bottom: 1px solid var(--border-strong);
+  color: var(--text-secondary); font-size: 0.8125rem; line-height: 1.5; text-align: center;
+}
+.frozen-note a { color: var(--text-primary); }
 
 @media (max-width: 760px) {
   .nav-inner {
@@ -119,10 +125,6 @@
   .tier-badge-1 {background:rgba(74,158,255,0.18);color:#4a9eff;}
   .tier-badge-2 {background:rgba(169,117,255,0.18);color:#a975ff;}
   .tier-badge-3 {background:rgba(139,139,143,0.2);color:#8b8b8f;}
-  .meta-badge {display:inline-block;padding:0.15em 0.55em;border-radius:4px;font-size:0.75rem;font-weight:500;letter-spacing:0.02em;background:rgba(255,255,255,0.08);color:#ededee;}
-  .quality-high {background:rgba(123,228,149,0.18);color:#7BE495;}
-  .quality-medium {background:rgba(246,193,119,0.18);color:#F6C177;}
-  .quality-low {background:rgba(242,141,166,0.18);color:#F28DA6;}
   .stat-chip {
     display:flex;
     flex-direction:column;
@@ -272,7 +274,7 @@
 <script src="assets/jquery-3.7.1.min.js"></script>
 <script src="assets/chess-0.10.3.min.js"></script>
 <script src="assets/chessboard-1.0.0.min.js"></script>
-<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script src="assets/plotly-basic-2.35.2.min.js" charset="utf-8"></script>
 <script>
 window.__OPENCAST_THEME__ = {
   panelBg: "#0e0e0f",
@@ -309,13 +311,12 @@ window.__OPENCAST_FALLBACK_NARRATIVE__ = "No analysis available yet.";
     </div>
   </div>
 </nav>
+<p class="frozen-note" role="note">Frozen historical dataset, no longer updated. All results cover 39 months of 2000-rated Lichess blitz, January 2023 to March 2026. April and May 2026 are stored but incomplete, and are not used. <a href="https://github.com/coeusyk/opencast#readme">Method and limits</a></p>
 <main><div class="page-content">
 
 <h1 id="opening-title">Opening Detail</h1>
 <p style="margin:-0.25rem 0 0.6rem 0; display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
   <span id="opening-tier-badge"></span>
-  <span id="opening-model-badge"></span>
-  <span id="opening-forecast-quality-badge"></span>
 </p>
 <p style="margin:0 0 1rem 0;">
   <a id="back-to-openings" href="openings.html" style="color:#8b8b8f; text-decoration:none; font-size:0.85rem;">&larr; All openings</a>
@@ -343,7 +344,7 @@ window.__OPENCAST_FALLBACK_NARRATIVE__ = "No analysis available yet.";
 </div>
 <div id="historical-summary-box" class="engine-box" style="display:none;margin-bottom:1.5rem;"></div>
 <div id="opening-chart"></div>
-<div id="forecast-stats-box" class="engine-box" style="display:none;margin-top:1.1rem;margin-bottom:1.5rem;"></div>
+<div id="trend-stats-box" class="engine-box" style="display:none;margin-top:1.1rem;margin-bottom:1.5rem;"></div>
 <div id="breaks-box" class="engine-box" style="display:none;margin-bottom:1.5rem;"></div>
 <div id="lines-box" class="engine-box" style="display:none;"></div>
 <div id="engine-box" class="engine-box" style="display:none;"></div>
