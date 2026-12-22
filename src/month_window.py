@@ -29,9 +29,20 @@ def max_tracked_months() -> int:
         return 48
 
 
+def frozen_on() -> date | None:
+    """The day the dataset was frozen (config.json, frozen_on), or None while it is still collected."""
+    value = load_config().get("frozen_on")
+    return date.fromisoformat(value) if value else None
+
+
+def reference_date() -> date:
+    """The day the dataset is judged from. A frozen dataset must give the same result in any later year."""
+    return frozen_on() or date.today()
+
+
 def latest_complete_month() -> str:
-    """Latest month assumed to have complete Lichess data (previous calendar month)."""
-    today = date.today()
+    """Latest month assumed to have complete Lichess data (the calendar month before reference_date())."""
+    today = reference_date()
     if today.month == 1:
         return f"{today.year - 1:04d}-12"
     return f"{today.year:04d}-{today.month - 1:02d}"

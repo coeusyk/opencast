@@ -30,7 +30,7 @@ ENGINE_CSV     = "data/output/engine_delta.csv"
 DASHBOARD_HTML = "data/output/dashboard/index.html"
 FINDINGS_MD    = "FINDINGS.md"
 
-from src.month_window import effective_fetch_start, latest_complete_month, refresh_range
+from src.month_window import effective_fetch_start, frozen_on, latest_complete_month, refresh_range
 
 FETCH_START: str = effective_fetch_start()
 
@@ -197,10 +197,13 @@ def _skip_or_force(path: str, label: str, force: bool) -> bool:
 def main():
     _load_env()
 
-    missing = get_missing_months()
+    frozen = frozen_on()
+    missing = [] if frozen else get_missing_months()
     first, last = refresh_range()
     fetched = False
-    if _should_fetch(_month_range_to(first, last)):
+    if frozen:
+        print(f"The dataset is frozen as of {frozen} (config.json, frozen_on). Nothing is fetched or refreshed.")
+    elif _should_fetch(_month_range_to(first, last)):
         code = _run_fetch(first, last)
         if code != 0:
             meaning = FETCHER_EXIT_MEANING.get(code, "unexpected exit code")
@@ -222,10 +225,11 @@ def main():
     if STAGES["quality"]:  # always: it takes a second and every later stage depends on it
         print("--- Stage: data quality ---")
         from src.data_quality import refresh_public_totals, run_data_quality
-        refresh_public_totals()
+        if not frozen:
+            refresh_public_totals()
         run_data_quality()
 
-    older = _months_to_repair(missing, first)
+    older = [] if frozen else _months_to_repair(missing, first)
     if older:
         _print_repair_hint(older)
 

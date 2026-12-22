@@ -1,5 +1,6 @@
 name: Deploy Dashboard
 
+# Publishes the frozen dataset. It is built from committed files only: no token, no engine and no request to Lichess.
 on:
   workflow_dispatch:   # manual trigger, always available
 
@@ -28,7 +29,7 @@ jobs:
         run: pip install uv
 
       - name: Install Python dependencies
-        run: uv pip install --system -r requirements.txt
+        run: uv pip install --system -r requirements.lock
 
       # move_stats.csv is not committed. It is rebuilt from data/raw/ in about a second.
       - name: Rebuild the move table

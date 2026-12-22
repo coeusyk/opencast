@@ -3,6 +3,7 @@
 The contract, its evidence and its limits are in ARCHITECTURE.md, "Data-quality contract".
 """
 
+import calendar
 import json
 import logging
 import re
@@ -12,6 +13,8 @@ from pathlib import Path
 from urllib.request import urlopen
 
 import pandas as pd
+
+from .month_window import frozen_on, reference_date
 
 _ROOT = Path(__file__).resolve().parent.parent
 RAW_DIR = _ROOT / "data" / "raw"
@@ -148,7 +151,7 @@ def refresh_public_totals() -> bool:
 
 
 def run_data_quality(today: date | None = None) -> pd.DataFrame:
-    out = assess_months(load_observations(), load_public_totals(), today or date.today())
+    out = assess_months(load_observations(), load_public_totals(), today or reference_date())
     out.to_csv(QUALITY_CSV, index=False)
     print(f"Month quality written -> {QUALITY_CSV.name}: {out['status'].value_counts().to_dict()}")
     return out
@@ -176,15 +179,26 @@ def recency(observed: pd.DataFrame, status: pd.Series | None = None) -> dict:
     }
 
 
-def recency_text(info: dict) -> str:
-    """One sentence for reports and pages."""
-    observed, accepted = info["latest_observed_month"], info["latest_accepted_month"]
+def _month_names(months: list[str]) -> str:
+    """['2026-04', '2026-05'] -> 'April and May 2026'. The year is written once per run of equal years."""
+    names = [f"{calendar.month_name[int(m[5:7])]} {m[:4]}" for m in months]
+    names = [n[:-5] if i + 1 < len(names) and names[i + 1][-4:] == n[-4:] else n for i, n in enumerate(names)]
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
+def coverage_text(status: pd.Series | None = None) -> str:
+    """What the published numbers cover, and which stored months they leave out."""
+    status = month_status() if status is None else status
+    accepted = sorted(status.index[status == "accepted"])
+    unused = sorted(status.index[status.isin(["suspected_partial", "unverified"])])
+    text = "Frozen historical dataset, no longer updated. " if frozen_on() else ""
     if not accepted:
-        return "No month has been accepted for analysis."
-    if observed == accepted:
-        return f"Analysis uses accepted months up to {accepted}."
-    label = info["data_completeness"].replace("_", " ")
-    return f"Analysis uses accepted months up to {accepted}. The latest observed month, {observed}, is {label} and left out."
+        return f"{text}No month has been accepted for analysis."
+    first, last = _month_names(accepted[:1]), _month_names(accepted[-1:])
+    text += f"All results cover {len(accepted)} months of 2000-rated Lichess blitz, {first} to {last}."
+    if unused:
+        text += f" {_month_names(unused)} {'is' if len(unused) == 1 else 'are'} stored but incomplete, and {'is' if len(unused) == 1 else 'are'} not used."
+    return text
 
 
 def accepted_only(df: pd.DataFrame, month_col: str = "month") -> pd.DataFrame:
