@@ -1,10 +1,22 @@
 # OpenCast — Architecture
 
-## Project Goal
+## Status: frozen
 
-Forecast chess opening win rate trajectories using model-selected time-series forecasting, and compare observed human scores with an engine-derived reference score at 2000-rated blitz. Two differentiators over existing Lichess analytics projects:
+The dataset was frozen on 22 December 2026 and nothing is collected any more. `frozen_on` in `config.json` holds that date. It has three effects, and removing it undoes all of them:
 
-1. **Per-opening model selection** on monthly win rate time series (ARIMA/Holt-Winters/mean/naive)
+- `main.py` fetches nothing and downloads no public totals, whatever `AUTO_FETCH_MISSING_DATA` says.
+- The completeness checks judge the months as of that day (`src/month_window.py::reference_date`). A rebuild in a later year gives the same `month_quality.csv`.
+- The 48-month window of `ingest.py` and `move_stats.py` ends there. Counted from the current date, it would drop January 2023 from February 2027 on.
+
+The published site shows observed results only. Forecasts are still computed by `src/timeseries.py`, because the site takes the observed series and the detected breaks from the same file, but `data_access._read_history()` is the only reader of that file for the site and drops every forecast row and column. The descriptions of forecasting below document the research code. The reasons for the removal are in the README.
+
+The site needs no other server except for its two web fonts, which fall back to system fonts. plotly.js 2.35.2 (basic build) is vendored in `src/assets/vendor/`, like the board libraries. `requirements.lock` pins the Python packages, and `tests/test_frozen_release.py` checks that a fresh offline build equals the committed site.
+
+## Original project goal
+
+Forecast chess opening win rate trajectories using model-selected time-series forecasting, and compare observed human scores with an engine-derived reference score at 2000-rated blitz. The project had two parts:
+
+1. **Per-opening model selection** on monthly win rate time series (ARIMA/Holt-Winters/mean/naive). A backtest later found no gain over a 12-month mean.
 2. **Engine-human delta**: observed human expected score minus a reference score derived from Stockfish
 
 **v0.4.0 release note (Track 1):** model selection artifacts added (`model_choice.json`, `interval_calibration.json`); current selection run chose 249 Holt-Winters and 29 mean models across 278 forecasted ECOs.
@@ -156,6 +168,7 @@ opencast/
 ├── openings.json              ← seed opening definitions (legacy bootstrap input)
 ├── main.py                    ← orchestrator: runs all pipeline stages in order
 ├── requirements.txt
+├── requirements.lock          ← exact versions used by CI and the deployment
 ├── ARCHITECTURE.md            ← this file
 └── README.md                  ← project overview + pipeline documentation
 ```
@@ -269,7 +282,7 @@ This ratio is an indicator and not a share of games that were collected. The sto
 
 **Collection date.** The fetcher records when each answer was received and last checked, and a month is judged by the opening with the oldest date. Data stored before these records existed is not discarded. It is judged by the same checks, with 2026-04-28, the date of the first commit, as the earliest possible collection date. The `basis` column says which case applies (`legacy`, `recorded` or `mixed`). By this rule January 2023 to March 2026 are accepted. March 2026 meets the 28 days exactly, so it was also checked directly: on 15 December 2026 Lichess returned the stored counts unchanged for a large and a small opening (B20 and E16), and for B20 in January 2023.
 
-**Repair.** A single opening with an early or missing copy can keep a month out. `main.py` therefore names every older month that is not accepted, also when nothing is missing, and prints the command that fetches it again. The update workflow lists these months in its summary.
+**Repair.** A single opening with an early or missing copy can keep a month out. `main.py` therefore names every older month that is not accepted, also when nothing is missing, and prints the command that fetches it again. While the dataset is frozen this advice is not printed.
 
 **Gaps.** An excluded or missing month stays a gap. It is neither closed up nor filled. Slopes, structural breaks, streaks, rolling means and the 12-month window use calendar months. ARIMA and Holt-Winters need a value for every month, so a series with a gap in between is forecast by its mean, with `forecast_quality = "low"` and `model_tier_override = "gaps_mean"`. This concerns 9 Tier 2 openings, whose gaps come from months under `min_monthly_games`.
 
@@ -303,7 +316,7 @@ OUTPUT : data/openings_catalog.csv (updated in-place)
 
 ---
 
-### `src/timeseries.py` — Python (primary differentiator)
+### `src/timeseries.py` — Python (research code, forecasts not published)
 
 **Responsibility:** Fit models on monthly win rate series and forecast 3 months
 ahead. Dispatches to different model tiers based on opening data volume.
@@ -443,7 +456,7 @@ All values are from White's side.
 
 ### `src/explanations.py` — Python
 
-**Responsibility:** The analysis text on every opening page. `explain(record)` turns one record of `openings_data.json` into a few sentences by fixed rules: results with games and period, trend, forecast with its range and confidence, gap to the engine reference, and games that are stored but not used. A part without data is left out or named as missing.
+**Responsibility:** The analysis text on every opening page. `explain(record)` turns one record of `openings_data.json` into a few sentences by fixed rules: results with games and period, trend, gap to the engine reference, and games that are stored but not used. A part without data is left out or named as missing.
 
 The same record always gives the same text, and every number in it is a field of that record. No network, key, clock or random number is involved. The text states what was observed and keeps to "Engine-human comparison contract": it gives no causes and no advice, and says nothing about difficulty or quality of play.
 
@@ -474,7 +487,7 @@ OUTPUT : findings/findings.md
   "data_completeness": "accepted | suspected_partial | unverified",
   "headline": "...",
   "panels": {
-    "forecast": { "insight": "...", "highlight_ecos": ["ECO1"] },
+    "trends": { "insight": "...", "highlight_ecos": ["ECO1"] },
     "engine_delta": { "insight": "...", "outliers": ["ECO1"] },
     "heatmap": { "insight": "..." }
   }
@@ -505,7 +518,7 @@ OUTPUT : data/output/dashboard/
 | `index.html` | Overview: headline insights from findings.json + 3 Plotly panels |
 | `openings.html` | Searchable/sortable/filterable table of all openings |
 | `families.html` | ECO family summary (A–E) with avg win rate |
-| `opening.html` | Per-opening detail: Plotly forecast, engine box, analysis text (?eco=B20) |
+| `opening.html` | Per-opening detail: observed win rate, engine box, analysis text (?eco=B20) |
 | `assets/shared.css` | Design tokens, nav, table, widget component styles |
 | `assets/nav.js` | Active-link highlight script |
 | `assets/opening.js` | Per-opening interactive view logic |
@@ -541,9 +554,9 @@ STAGES = {
 }
 ```
 
-**Refresh policy:** a month counts as stored only if it is a key of `months`; a note in `_meta.skipped_months` never counts. When fetching (`STAGES["fetch"]`, `AUTO_FETCH_MISSING_DATA=true`, or a prompt in an interactive run), `main.py` calls the fetcher for `src/month_window.py::refresh_range()`, the last 3 closed months (UTC, never before `effective_fetch_start`), with `--refresh-before` set to today in UTC, so running the command again on the same day continues where it stopped. A month is collected about 10, 40 and 70 days after it ended, so a normal run costs at most one request per tracked opening and month, 840 for 280 openings, and cannot turn into an unplanned backfill. Older months are never fetched automatically. `main.py` names those that are missing or not accepted for analysis and prints the repair command (`cd fetcher`, then `cargo run --release -- --from X --to Y --refresh-before <today>`) with its cost. A nonzero fetcher exit code (1 some months failed, 2 token or argument problem, 3 stopped early) is explained, the stored progress is kept and the later stages are not run.
+**Refresh policy (only without `frozen_on`):** a month counts as stored only if it is a key of `months`; a note in `_meta.skipped_months` never counts. When fetching (`STAGES["fetch"]`, `AUTO_FETCH_MISSING_DATA=true`, or a prompt in an interactive run), `main.py` calls the fetcher for `src/month_window.py::refresh_range()`, the last 3 closed months (UTC, never before `effective_fetch_start`), with `--refresh-before` set to today in UTC, so running the command again on the same day continues where it stopped. A month is collected about 10, 40 and 70 days after it ended, so a normal run costs at most one request per tracked opening and month, 840 for 280 openings, and cannot turn into an unplanned backfill. Older months are never fetched automatically. `main.py` names those that are missing or not accepted for analysis and prints the repair command (`cd fetcher`, then `cargo run --release -- --from X --to Y --refresh-before <today>`) with its cost. A nonzero fetcher exit code (1 some months failed, 2 token or argument problem, 3 stopped early) is explained, the stored progress is kept and the later stages are not run.
 
-**Publication model:** `.github/workflows/update.yml` runs by hand only (`workflow_dispatch`, inputs `from`, `to`, `refresh_before`, `max_requests`), on `ubuntu-24.04` with `stockfish=16-1build1`. It fetches, recomputes with `AUTO_FETCH_MISSING_DATA=false python main.py`, and pushes `data/` and `findings/` to a new branch `data/update-<UTC date>-<run id>-<attempt>`. If the fetch fails or stops early, or the pipeline fails, the raw data fetched so far is still pushed to that branch and the job ends as failed; a run dispatched on that branch continues. The workflow never pushes to `main` or `develop`, never opens a pull request and never starts another workflow. A person opens the pull request to `develop`, reviews the month quality, releases to `main` and dispatches `deploy.yml`. The report comes from the report stage of `main.py`, so there is no separate report workflow. There is no schedule at present, because the workflow is disabled and a schedule would start as soon as it is enabled for a supervised manual run.
+**Publication model:** `deploy.yml` is dispatched by hand on `main`. It rebuilds the move table and the site from committed files and publishes them. It uses no secret, no engine and no request to Lichess. The workflows that collected data (`update.yml`) and wrote the report (`report.yml`) are removed. The last version of `update.yml` is at commit `e187559`. It was tested step by step, but it never ran on GitHub.
 
 ---
 
