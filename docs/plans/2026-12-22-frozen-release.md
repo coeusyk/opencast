@@ -24,7 +24,7 @@ Four faults were found on the way and fixed, because they would have been publis
 - On 14 of the 53 openings with a trend, the dashed line sloped against its own label. It was fitted to all months, while the label describes the last ones.
 - The families comparison chart was meant to show 24 months and showed 5.
 - The families page was wider than a phone screen.
-- The figure labelled "Weighted Avg Win Rate" on that page is a plain mean over the families. It is now called "Mean Family Win Rate".
+- The figure "Weighted Avg Win Rate" on that page was weighted by catalog entries, including those without data. It is now the plain mean of the five families and is called "Mean Family Win Rate". The displayed value, 49.09%, is the same.
 
 ## Superseded pull requests
 
@@ -41,10 +41,24 @@ This branch contains every commit of #60, #61, #62 and #63. After it is merged i
 
 ## Verification
 
-- **Offline rebuild:** a copy of the repository without its derived files was rebuilt with `python main.py` in a network namespace without any connection, with fetching switched on and a dummy token set. It took 10 seconds. The four derived tables and the whole site were byte-identical to the committed ones.
-- **Data:** the 280 raw files have the same `months` on `main`, on #63 and on this branch. The 498 records of `openings_data.json` differ from #63 only by the three removed fields and the rewritten text of the 280 openings with data.
-- **Tests:** see the pull request for the final counts of the Python and Rust suites.
+- **Offline rebuild:** a fresh clone was rebuilt from the raw data with `python main.py` in a network namespace without any connection, with fetching switched on and a dummy token set. It takes about 10 seconds. The derived tables, the findings and the whole site were identical to the committed ones.
+- **Data:** the 280 raw files are identical to `main` and have the same `months` as on #63. The records of `openings_data.json` differ from #63 by the three removed fields, the rewritten text of the 280 openings with data, and the latest stored month of 71 openings (see the review).
+- **Tests:** 173 Python tests and 34 Rust tests pass.
 - **Browser:** all pages were opened at 1440 and 390 pixels, with six openings that cover every tier and the case without data. There were no script errors, failed requests or horizontal overflow. No chart goes past March 2026.
+
+## Final review
+
+One independent read-only review (GPT-6.2 Sol, medium effort) of `01f835f` returned five findings and advised holding the release for the first three. All five were confirmed and fixed. The fixes were tested and not reviewed again.
+
+| Finding | Fix |
+|---|---|
+| The deployment first asked GitHub whether Pages is enabled. Any other answer than 200 skipped the deployment, and the run still ended as a success. | The check is removed. A failed deployment is a failed run. |
+| For 71 openings the latest stored month was too early, because it came from the table without months under 400 games. 48 of them did not mention the incomplete months at all. | It is read from the raw data. All 280 openings now report May 2026 as incomplete. No other number changed. |
+| `findings.md` and `findings.json` contained the time of the build. | They carry the date of the freeze, and a test compares them with a fresh build. |
+| The findings named A28 as the steepest trend and the overview A59, because they used different periods. | Both use the published trend, which gives A59. |
+| ARCHITECTURE.md named a limit of 500 games instead of 400, the specification described the wrong trend method for Tier 2, and the family mean was described wrongly. | Corrected. |
+
+The review also suggested system fonts only, so that the pages make no outside request at all. This was left as it is, because it would change the design and the fallback works.
 
 ## Remaining steps for the owner
 

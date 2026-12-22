@@ -1,6 +1,5 @@
 """Reports describe the data they were built from, and need nothing else."""
 import json
-import re
 
 import pandas as pd
 import pytest
@@ -87,9 +86,6 @@ def test_report_is_repeatable_and_needs_no_key_or_network(run, monkeypatch):
         raise AssertionError("the report must not use the network")
     monkeypatch.setattr("socket.socket.connect", no_network)
 
-    def undated(text):
-        return re.sub(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC", "", text)
     first, second = run(), run()
-    assert undated(first[0]) == undated(second[0])
-    assert first[1] == second[1]
+    assert first == second
     assert "C00" not in first[0]  # no engine comparison, so no statement about a gap

@@ -2,13 +2,12 @@
 
 import json
 import os
-from datetime import datetime, timezone
 
 import pandas as pd
 
 from .data_quality import coverage_text, recency
 from .expected_score import SCHEMA_VERSION, read_engine_delta
-from .month_window import month_index
+from .month_window import reference_date
 
 _HERE = os.path.dirname(__file__)
 FORECASTS_CSV = os.path.join(_HERE, "..", "data", "output", "forecasts.csv")
@@ -127,67 +126,21 @@ def _forecast_directions(
     return directions, signals
 
 
-def _full_series_ols(
-    forecasts: pd.DataFrame,
-) -> list[tuple[str, str, float, float]]:
-    """Compute OLS on full actuals (no break truncation) matching the JS chart logic.
-
-    Returns list of (eco, direction, slope, r_squared) sorted by slope descending.
-    """
-    from scipy import stats as _stats
-
-    _SLOPE_THRESHOLD = 0.0003
-    _MIN_R2 = 0.15
-    results: list[tuple[str, str, float, float]] = []
-
-    for eco, grp in forecasts.groupby("eco"):
-        grp = grp.sort_values("month")
-        rows = grp[~grp["is_forecast"]].dropna(subset=["actual"])
-        if len(rows) < 6:
-            continue
-
-        reg_result = _stats.linregress(month_index(rows["month"]), rows["actual"].astype(float))  # type: ignore
-        slope = float(reg_result[0])  # type: ignore
-        r_value = float(reg_result[2])  # type: ignore
-        r_sq = r_value ** 2
-
-        if abs(slope) < _SLOPE_THRESHOLD or r_sq < _MIN_R2:
-            direction = "stable"
-        elif slope > 0:
-            direction = "rising"
-        else:
-            direction = "falling"
-
-        results.append((str(eco), direction, slope, r_sq))
-
-    results.sort(key=lambda t: -t[2])
-    return results
-
-
-def _steepest_trend(forecasts: pd.DataFrame) -> tuple[str, str, float]:
-    """Return (eco, name, slope) for the opening with the steepest full-series OLS trend."""
-    best_eco: str = ""
-    best_name: str = ""
-    best_slope: float = 0.0
-
-    for eco, direction, slope, _ in _full_series_ols(forecasts):
-        if direction == "stable":
-            continue
-        if abs(slope) > abs(best_slope):
-            best_slope = slope
-            best_eco = eco
-            grp = forecasts[forecasts["eco"] == eco]
-            name_candidate = str(grp["opening_name"].iloc[0]).strip() if not grp.empty else ""
-            if not name_candidate or name_candidate == eco:
-                try:
-                    cat = pd.read_csv(CATALOG_CSV)
-                    cat_row = cat[cat["eco"] == eco]
-                    name_candidate = str(cat_row["name"].iloc[0]) if not cat_row.empty else ""
-                except Exception:
-                    name_candidate = ""
-            best_name = name_candidate
-
-    return best_eco, best_name, best_slope
+def _steepest_trend(forecasts: pd.DataFrame, signals: dict) -> tuple[str, str, float]:
+    """Return (eco, name, slope) of the steepest published trend, the one the overview shows."""
+    trends = {eco: s.slope_per_month for eco, s in signals.items() if s.direction != "stable"}
+    if not trends:
+        return "", "", 0.0
+    eco = max(trends, key=lambda e: abs(trends[e]))
+    name = str(forecasts.loc[forecasts["eco"] == eco, "opening_name"].iloc[0]).strip()
+    if not name or name == eco:
+        try:
+            cat = pd.read_csv(CATALOG_CSV)
+            cat_row = cat[cat["eco"] == eco]
+            name = str(cat_row["name"].iloc[0]) if not cat_row.empty else ""
+        except Exception:
+            name = ""
+    return eco, name, trends[eco]
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -202,17 +155,17 @@ def run_report() -> None:
     )
     delta_df  = read_engine_delta(ENGINE_CSV)
 
-    directions, _ = _forecast_directions(forecasts)
+    directions, signals = _forecast_directions(forecasts)
 
     data_recency = recency(pd.read_csv(PROCESSED_CSV))
     # An opening can end earlier, so each trend is dated by its own series.
     trend_ends = forecasts[~forecasts["is_forecast"]].groupby("eco")["month"].max().str[:7]
-    now = datetime.now(timezone.utc)
+    generated_on = reference_date().isoformat()
 
     # ── Summary statistics ───────────────────────────────────────────────────
     top_pos = delta_df.loc[delta_df["delta"].idxmax()]
     top_neg = delta_df.loc[delta_df["delta"].idxmin()]
-    steep_eco, steep_name, steep_slope = _steepest_trend(forecasts)
+    steep_eco, steep_name, steep_slope = _steepest_trend(forecasts, signals)
     steep_dir = "rising" if steep_slope > 0 else "falling"
 
     summary = (
@@ -225,9 +178,9 @@ def run_report() -> None:
     )
     if steep_eco:
         summary += (
-            f" The steepest win-rate trend in the observed months belongs to "
+            f" The steepest fitted win-rate trend belongs to "
             f"**{steep_name + ' ' if steep_name and steep_name != steep_eco else ''}({steep_eco})**, which was {steep_dir}. "
-            f"Trends describe the observed months only."
+            f"A trend covers the observed months since the last detected break, or the last 12 months."
         )
 
     # ── Per-opening findings ─────────────────────────────────────────────────
@@ -239,7 +192,7 @@ def run_report() -> None:
     lines = [
         "# OpenCast Findings",
         "",
-        f"*Generated: {now.strftime('%Y-%m-%d %H:%M UTC')}*",
+        f"*Data as of {generated_on}*",
         "",
         f"*{coverage_text()}*",
         "",
@@ -261,7 +214,7 @@ def run_report() -> None:
     ]
     findings_json = {
         "schema_version": SCHEMA_VERSION,
-        "generated_at": now.strftime("%Y-%m-%d"),
+        "generated_at": generated_on,
         **data_recency,
         **_build_findings_json(delta_df=delta_df, directions=directions),
     }

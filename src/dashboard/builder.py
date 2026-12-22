@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from ..data_quality import month_status, recency
+from ..data_quality import load_observations, month_status, recency
 from ..expected_score import read_engine_delta
 from ..month_window import filter_dataframe_to_tracked_window
 from .data_access import (
@@ -17,7 +17,6 @@ from .data_access import (
     MOVE_STATS_CSV,
     OPENING_LINES_JSON,
     OUTPUT_DIR,
-    PROCESSED_CSV,
     _load_findings_json,
     _read_history,
     _serialize_openings_data,
@@ -88,7 +87,8 @@ def run_visualizer() -> None:
         print(f"Warning: opening lines source not found at {opening_lines_src}")
 
     _, trend_signals = _forecast_directions(history)
-    observed, status = pd.read_csv(PROCESSED_CSV), month_status()
+    # From the raw answers: the processed table has no months under min_monthly_games, but those are stored too.
+    observed, status = load_observations().rename(columns={"games": "total"}), month_status()
     openings_data = _serialize_openings_data(
         history,
         engine_df,

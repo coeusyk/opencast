@@ -28,7 +28,7 @@ Forecast chess opening win rate trajectories using model-selected time-series fo
 | Tier | Condition | Model |
 |---|---|---|
 | 1 | `avg_monthly_games ≥ 1000` AND `months_with_data ≥ 24` | Model-selected forecast (ARIMA / Holt-Winters / mean / naive) |
-| 2 | `avg_monthly_games ≥ 500` AND `is_long_tail` | Model-selected trend (Holt-Winters / mean) |
+| 2 | `avg_monthly_games ≥ 400` AND `is_long_tail` | Model-selected trend (Holt-Winters / mean) |
 | 3 | `avg_monthly_games ≥ 100` AND `is_long_tail` | Descriptive stats only |
 
 ---
@@ -254,7 +254,7 @@ month | eco | opening_name | rating_bracket | white | draws | black | total | wh
 **Key logic:**
 - Loop all raw JSON files, read `months` array
 - Compute `white_win_rate = white / (white + draws + black)`
-- Drop rows where `total < 500` — statistically unreliable months
+- Drop rows where `total < 400` (`min_monthly_games`), statistically unreliable months. They stay in `data/raw/` and count for `latest_observed_month`
 - Flag months where `total < 2000` with a `low_confidence` boolean column
 
 ---
@@ -311,8 +311,8 @@ OUTPUT : data/openings_catalog.csv (updated in-place)
 - `is_tracked_core = True` if `avg_monthly_games ≥ 1000` AND `months_with_data ≥ 24`
 - `is_long_tail = True` if `avg_monthly_games ≥ 100` AND NOT `is_tracked_core`
 - `model_tier = 1` if `is_tracked_core`
-- `model_tier = 2` if `is_long_tail` AND `avg_monthly_games ≥ 500`
-- `model_tier = 3` if `is_long_tail` AND `avg_monthly_games < 500`
+- `model_tier = 2` if `is_long_tail` AND `avg_monthly_games ≥ 400`
+- `model_tier = 3` if `is_long_tail` AND `avg_monthly_games < 400`
 
 ---
 
@@ -556,7 +556,7 @@ STAGES = {
 
 **Refresh policy (only without `frozen_on`):** a month counts as stored only if it is a key of `months`; a note in `_meta.skipped_months` never counts. When fetching (`STAGES["fetch"]`, `AUTO_FETCH_MISSING_DATA=true`, or a prompt in an interactive run), `main.py` calls the fetcher for `src/month_window.py::refresh_range()`, the last 3 closed months (UTC, never before `effective_fetch_start`), with `--refresh-before` set to today in UTC, so running the command again on the same day continues where it stopped. A month is collected about 10, 40 and 70 days after it ended, so a normal run costs at most one request per tracked opening and month, 840 for 280 openings, and cannot turn into an unplanned backfill. Older months are never fetched automatically. `main.py` names those that are missing or not accepted for analysis and prints the repair command (`cd fetcher`, then `cargo run --release -- --from X --to Y --refresh-before <today>`) with its cost. A nonzero fetcher exit code (1 some months failed, 2 token or argument problem, 3 stopped early) is explained, the stored progress is kept and the later stages are not run.
 
-**Publication model:** `deploy.yml` is dispatched by hand on `main`. It rebuilds the move table and the site from committed files and publishes them. It uses no secret, no engine and no request to Lichess. The workflows that collected data (`update.yml`) and wrote the report (`report.yml`) are removed. The last version of `update.yml` is at commit `e187559`. It was tested step by step, but it never ran on GitHub.
+**Publication model:** `deploy.yml` is dispatched by hand on `main`. It rebuilds the move table and the site from committed files and publishes them. It needs no engine and no request to Lichess, and the only credential is the one GitHub issues to the job for the Pages deployment. A failed deployment ends as a failed run. The workflows that collected data (`update.yml`) and wrote the report (`report.yml`) are removed. The last version of `update.yml` is at commit `e187559`. It was tested step by step, but it never ran on GitHub.
 
 ---
 
@@ -610,7 +610,7 @@ python-dotenv
 | Constraint | Mitigation |
 |---|---|
 | Lichess Explorer throttles aggressive requests | 1s sleep in Rust fetcher |
-| Months with < 500 games give unreliable win rates | Drop in ingest.py |
+| Months with < 400 games give unreliable win rates | Drop in ingest.py |
 | ARIMA requires ≥ 24 data points per opening | Fetch from 2023-01 → 2026-04 (40 months) |
 | Stockfish must be installed locally | Document path config in README |
 | Opening Explorer FENs must match mainline exactly | Validate FENs in openings.json against Lichess Explorer UI |

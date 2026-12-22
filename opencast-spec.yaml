@@ -78,8 +78,8 @@ components:
           type: [integer, "null"]
           enum: [1, 2, 3, null]
           description: >
-            1 = ARIMA + engine delta (≥1 000 avg monthly games, ≥24 months);
-            2 = Holt-Winters trend only (400–999 games);
+            1 = fitted trend and engine delta (≥1 000 avg monthly games, ≥24 months);
+            2 = fitted trend only (400 to 999 games);
             3 = descriptive stats only (<400 games).
         data_status:
           type: string

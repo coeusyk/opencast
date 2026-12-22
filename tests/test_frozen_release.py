@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 import main as pipeline
-from src import data_quality, month_window, move_stats
+from src import data_quality, month_window, move_stats, report
 from src.dashboard import builder
 from src.dashboard.data_access import OUTPUT_DIR
 
@@ -128,6 +128,26 @@ def test_month_quality_does_not_depend_on_the_day_it_is_computed(later, tmp_path
     assert (tmp_path / "month_quality.csv").read_bytes() == committed.read_bytes()
 
 
+def test_findings_are_what_a_fresh_report_gives(later, tmp_path, monkeypatch):
+    monkeypatch.setattr(report, "FINDINGS_DIR", str(tmp_path))
+    for target, name in (("OUTPUT_MD", "findings.md"), ("OUTPUT_JSON", "findings.json")):
+        monkeypatch.setattr(report, target, str(tmp_path / name))
+    report.run_report()
+    for name in ("findings.md", "findings.json"):
+        assert (tmp_path / name).read_bytes() == (ROOT / "findings" / name).read_bytes(), name
+
+
+def test_latest_stored_month_counts_months_with_too_few_games_for_analysis(records):
+    stored = data_quality.load_observations().groupby("eco")["month"].max().to_dict()
+    assert {eco: r["latest_observed_month"] for eco, r in records.items() if r["latest_observed_month"]} == stored
+
+
+def test_overview_and_findings_name_the_same_steepest_trend(site):
+    card = re.search(r"Steepest fitted trend.*?eco=([A-E]\d\d)", (site / "index.html").read_text(encoding="utf-8"), re.S)
+    text = re.search(r"steepest .*? belongs to \*\*.*?\(([A-E]\d\d)\)\*\*", (ROOT / "findings" / "findings.md").read_text(encoding="utf-8"))
+    assert card.group(1) == text.group(1)
+
+
 def test_the_frozen_pipeline_contacts_nobody(later, monkeypatch, capsys):
     def refuse(*args, **kwargs):
         raise AssertionError("a frozen run must not fetch")
@@ -150,3 +170,5 @@ def test_only_tests_and_the_deployment_are_automated():
     assert triggers == {"deploy.yml": {"workflow_dispatch"}, "test.yml": {"pull_request"}}
     for path in (ROOT / ".github" / "workflows").glob("*.yml"):
         assert "secrets." not in path.read_text(encoding="utf-8")
+    # A skipped step would end as a success while the old site stays online.
+    assert [step["name"] for step in workflows["deploy.yml"]["jobs"]["deploy"]["steps"] if "if" in step] == []

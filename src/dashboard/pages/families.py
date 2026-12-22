@@ -420,12 +420,9 @@ def render_families(
     })
 
     total_ecos    = sum(item["n_ecos"] for item in summary)
-    weighted_mean = (
-        sum((item["avg_wr"] or 0.0) * item["n_ecos"] for item in summary) / total_ecos
-        if total_ecos > 0 else None
-    )
+    family_means  = [item["avg_wr"] for item in summary if item.get("avg_wr") is not None]
     total_rising  = sum(item["trend_counts"]["rising"] for item in summary)
-    mean_text     = f"{weighted_mean * 100:.2f}%" if weighted_mean is not None else "—"
+    mean_text     = f"{sum(family_means) / len(family_means) * 100:.2f}%" if family_means else "—"
 
     # Avg Engine Gap hero tile
     all_deltas: list[float] = [

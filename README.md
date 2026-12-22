@@ -66,7 +66,7 @@ rm -r data/output/dashboard
 python main.py
 ```
 
-This takes well under a minute and gives the committed files again. Only the date in `findings/` changes. To recalculate the engine scores, also delete `data/output/engine_delta.csv`. That stage accepts only Stockfish 16 (`stockfish=16-1build1` on Ubuntu 24.04, or set `STOCKFISH_PATH`).
+This takes well under a minute and gives the committed files again. To recalculate the engine scores, also delete `data/output/engine_delta.csv`. That stage accepts only Stockfish 16 (`stockfish=16-1build1` on Ubuntu 24.04, or set `STOCKFISH_PATH`).
 
 `frozen_on` in `config.json` is the reference date for the whole pipeline. Without it, months would drop out of the 48-month window as time passes.
 

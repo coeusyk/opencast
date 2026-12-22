@@ -1,6 +1,6 @@
 # OpenCast Findings
 
-*Generated: 2026-12-22 17:46 UTC*
+*Data as of 2026-12-22*
 
 *Frozen historical dataset, no longer updated. All results cover 39 months of 2000-rated Lichess blitz, January 2023 to March 2026. April and May 2026 are stored but incomplete, and are not used.*
 
@@ -8,7 +8,7 @@
 
 ## Summary
 
-Across 216 openings with an engine comparison, **Center Game (C21)** has the observed human expected score furthest above the engine reference score (+9.34 pp, White's side, 2000-rated blitz). **Benoni Defense: Old Benoni (A44)** is furthest below it (-12.10 pp). The reference is a heuristic curve that is not calibrated for these players, so a gap does not show how hard or how well played an opening is. The steepest win-rate trend in the observed months belongs to **English Opening: Four Knights System, Nimzowitsch Variation (A28)**, which was rising. Trends describe the observed months only.
+Across 216 openings with an engine comparison, **Center Game (C21)** has the observed human expected score furthest above the engine reference score (+9.34 pp, White's side, 2000-rated blitz). **Benoni Defense: Old Benoni (A44)** is furthest below it (-12.10 pp). The reference is a heuristic curve that is not calibrated for these players, so a gap does not show how hard or how well played an opening is. The steepest fitted win-rate trend belongs to **Benko Gambit (A59)**, which was falling. A trend covers the observed months since the last detected break, or the last 12 months.
 
 ---
 

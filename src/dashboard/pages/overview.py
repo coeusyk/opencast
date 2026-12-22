@@ -142,23 +142,6 @@ def render_overview(
         steep_slope = float(getattr(strongest_signal, "slope_per_month", 0.0))
         names = history[history["eco"] == steep_eco]["opening_name"]
         steep_name = _resolve_name(steep_eco, str(names.iloc[0]).strip() if not names.empty else "")
-    elif not history.empty:
-      try:
-        from ...report import _full_series_ols
-
-        ols_results = _full_series_ols(history)
-        for row in ols_results:
-          trend_direction = str(row[1] if len(row) > 1 else "stable").lower()
-          if trend_direction in trend_counts:
-            trend_counts[trend_direction] += 1
-        if ols_results:
-          steep = max(ols_results, key=lambda row: abs(float(row[2])))
-          steep_eco = str(steep[0])
-          steep_slope = float(steep[2])
-          names = history[history["eco"] == steep_eco]["opening_name"]
-          steep_name = _resolve_name(steep_eco, str(names.iloc[0]).strip() if not names.empty else "")
-      except Exception:
-        pass
 
     if not history.empty:
       ma3_scan = history[["eco", "month", "actual"]].copy()
