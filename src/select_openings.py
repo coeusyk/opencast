@@ -8,8 +8,9 @@ import json
 import logging
 import os
 
-import numpy as np
 import pandas as pd
+
+from .data_quality import accepted_only
 
 _HERE = os.path.dirname(__file__)
 PROCESSED_CSV = os.path.join(_HERE, "..", "data", "processed", "openings_ts.csv")
@@ -37,19 +38,10 @@ def _compute_eco_stats(ts: pd.DataFrame) -> pd.DataFrame:
         avg_monthly_games  = float(grp["total"].mean())
         months_with_data   = int((grp["total"] >= MIN_GAMES_TIER2).sum())
 
-        # Linear regression slope of white_win_rate over time (index as x)
-        y = grp["white_win_rate"].values.astype(float)
-        if len(y) >= 2:
-            x = np.arange(len(y), dtype=float)
-            win_rate_slope = float(np.polyfit(x, np.asarray(y), 1)[0])
-        else:
-            win_rate_slope = 0.0
-
         rows.append({
             "eco": eco,
             "avg_monthly_games": avg_monthly_games,
             "months_with_data":  months_with_data,
-            "win_rate_slope":    win_rate_slope,
         })
     return pd.DataFrame(rows)
 
@@ -106,7 +98,7 @@ def run_select_openings() -> pd.DataFrame:
 
     Returns the updated catalog DataFrame.
     """
-    ts = pd.read_csv(PROCESSED_CSV)
+    ts = accepted_only(pd.read_csv(PROCESSED_CSV))
     log.info("select_openings: loaded %d rows from %s", len(ts), PROCESSED_CSV)
 
     stats = _compute_eco_stats(ts)

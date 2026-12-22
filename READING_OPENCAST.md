@@ -1,45 +1,55 @@
-# How to Read OpenCast
+# How to read OpenCast
 
-OpenCast is a release dashboard for chess-opening behavior. It shows where human play is drifting away from engine expectation, and whether those openings are strengthening or weakening over time.
+OpenCast shows how chess openings scored in 2000-rated blitz on Lichess between January 2023 and March 2026, and how those results compare with an engine-derived reference. The dataset is frozen. Every number describes games that were played in that period.
 
-## Dashboard Views
+## Pages
 
-The overview page is the entry point. It shows the broadest signals: the forecast panel, the engine-vs-human delta panel, and the ECO-family summary. Use it when you want the release-level picture.
+**Overview** has the broadest figures: how many openings had a rising or falling win rate, the largest gaps to the engine reference, and the average score per ECO family.
 
-The openings table is for comparison work. It is the fastest way to scan all tracked ECOs, sort by forecast direction, and jump into a single opening.
+**Openings** lists the whole ECO catalog. It can be searched and sorted. Openings without data are listed too, with empty values.
 
-The family view aggregates openings by ECO family. It is useful when you care about structural shifts across A, B, C, D, and E families rather than a single line.
+**Families** groups the openings by the first letter of their ECO code. It is a summary view, and an average over a family says little about a single opening in it.
 
-The opening detail page combines the trend chart with the interactive board. Read it top-to-bottom as: what is this opening, what has the win-rate trend done, and what does the curated main line look like?
+**Engine** has the comparison with the reference score for the 216 openings that have one.
 
-## What The Charts Mean
+**An opening's own page** has a short text built from its record, a board with a curated main line, its monthly win rate and up to three next moves.
 
-The forecast chart shows the historical white win rate and the next three projected months. The shaded interval is the model’s uncertainty band; a narrow band means the model is more confident, not that the line is guaranteed.
+## Win rate and trend
 
-The engine-delta chart compares Stockfish evaluation to the observed human win rate at 2000-rated blitz. Positive delta means humans are outperforming the engine expectation; negative delta means the engine is more optimistic than real play. Delta is measured in win-rate probability, not centipawns: a delta of +0.04 means humans win about 4 percentage points more often than Stockfish would predict.
+The win rate is the share of games White won. Draws are left out of the wins, which is why most values are below 50%.
 
-The family chart is a summary view only. It is good for spotting balance across families, but it should not be used to infer detailed opening quality without drilling into the opening detail page.
+A trend is a straight line through the observed months since the last detected break, or through the last 12 months. The dashed line on the chart covers exactly those months. Much of the movement from one month to the next is sampling noise, most of all for openings with few games.
 
-## Interactive Board
+A possible break is the month where a scan found the largest change in the line. The scan also reports breaks in about 11% of series that contain none, so a single break can be chance.
 
-The board is a curated line preview, not a full repertoire explorer. It exists to orient the reader before the forecast chart, so the page answers both "what is this opening?" and "where is it heading?".
+## The engine comparison
 
-On desktop, the board and move list sit side-by-side. On mobile, they stack vertically before the forecast chart.
+Two different things are put side by side, both from White's point of view:
 
-## Tier Meaning
+- **Human expected score** is observed. It is White's average result, where a win counts 1, a draw 0.5 and a loss 0. A score of 52% is higher than the win rate of the same opening, because draws add to it.
+- **Engine reference score** is calculated. Stockfish evaluates the position in centipawns, and a published Lichess curve turns that into a number on the same scale. It serves as a yardstick and makes no prediction for these players.
 
-Tier 1 openings are the highest-priority analytical set. They have enough monthly volume for model-selected forecasting and engine delta analysis.
+Delta is the first minus the second, in percentage points. A delta of +4 pp means that White's observed score is four points above the yardstick.
 
-Tier 2 openings are lower-volume trend openings. They still receive forecasting, but the system prefers simpler, more stable models. Tier 2 forecast intervals are wider and less reliable than Tier 1, so treat Tier 2 forecasts as directional signals rather than precise estimates.
+The delta is descriptive. Nothing in the data shows why a gap exists, or whether an opening is difficult. It gives no advice on what to play. In these positions human results hardly change with the engine's score, so a large gap mostly tells you that the engine has a strong opinion.
 
-Tier 3 openings are descriptive only. They are useful for context and coverage, but they do not carry the same forecasting guarantees as Tier 1 or Tier 2.
+Compare the order of openings rather than exact values. A different curve or Stockfish version changes the size of the gaps by more than the number of games does. Deltas published before December 2026 were calculated differently. For openings that end on Black's turn they used an engine score with the wrong sign, so they cannot be compared with current ones.
 
-Opening detail pages also surface a forecast confidence badge (`High`, `Medium`, `Low`) derived from offline evaluation quality (`mae_pp`) and interval coverage (`coverage_95`). Use this badge as a quick reliability indicator before acting on a forecast.
+## Next moves
+
+The move table shows up to three replies with their share of games and win rate in the last month used. The shift compares that win rate with the same month a year earlier. It is left out when either month has fewer than 100 games with the move.
+
+## Tiers
+
+- **Tier 1** has at least 1,000 games a month on average and at least 24 months of data. These openings have a trend and an engine comparison.
+- **Tier 2** has 400 to 999 games a month and a trend.
+- **Tier 3** has fewer games or none. In this dataset no Tier 3 opening has usable data.
 
 ## Limitations
 
-- Small sample sizes can move forecasts sharply from month to month.
-- Sparse openings can look stable even when they are mostly data-poor.
-- Confidence intervals are empirical guides, not hard guarantees.
-- The interactive board only exists when a curated line has been provided for that ECO.
-- All engine-delta and forecast signals here are based on the 2000-rated blitz population and do not automatically transfer to other ratings or time controls.
+- "Analysis up to" is the newest month that passed the completeness checks. "Latest observed month" is the newest month with any games, followed by its status. April and May 2026 hold about half and a third of the usual games. They are stored but left out of every chart and number.
+- The checks compare a month with earlier ones. They find large losses and can miss small ones.
+- A month can be missing inside a series. It stays a gap.
+- The engine reference was fitted on rapid games between players rated 2300 and above. It is probably too steep for 2000-rated blitz.
+- The openings overlap, so their game counts must not be added up. Three pairs of catalog entries are the same position: B10 and B12, C20 and C30, D70 and D80.
+- All results are for one rating group and one time control. They do not transfer to others without a check.

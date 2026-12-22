@@ -1,4 +1,6 @@
 {
+  "_comment_frozen": "The dataset is final. While frozen_on is set, main.py fetches nothing and the months are judged as of this day. Remove it to resume collection.",
+  "frozen_on": "2026-12-22",
   "fetch_start": "2023-01",
   "max_tracked_months": 48,
   "min_monthly_games": 400,

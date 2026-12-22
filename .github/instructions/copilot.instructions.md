@@ -2,14 +2,16 @@
 
 ## Project Identity
 
-OpenCast is a chess opening analytics pipeline. It ingests monthly Lichess
-opening data, forecasts win-rate trends using ARIMA and Holt-Winters, measures
-engine–human divergence via Stockfish evaluation, and publishes a modular
-static dashboard to GitHub Pages.
+OpenCast is a frozen chess opening analytics project (see `frozen_on` in
+`config.json` and README, "If development resumes"). It holds monthly Lichess
+opening results from January 2023 to March 2026, compares them with an engine
+reference derived from Stockfish, and publishes a static dashboard to GitHub
+Pages. Do not add collection, forecasts or features unless the project is
+reopened. The rules below apply to corrections and to a reopened project.
 
 **Repo:** github.com/coeusyk/opencast
 **Stack:** Rust (fetcher), Python (pipeline + dashboard), GitHub Actions (CI),
-GitHub Pages (hosting), Gemini API (report generation)
+GitHub Pages (hosting). Texts are built by fixed rules, without a language model.
 
 ---
 
@@ -83,7 +85,7 @@ These are invariants. Changes that violate them require explicit justification.
 there. A module using a hardcoded constant that conflicts with config is a bug.
 
 **Dashboard is static.** `visualizer.py` generates HTML + JSON. No server.
-Plotly via CDN. All per-opening data is pre-serialized into
+Plotly is vendored. All per-opening data is pre-serialized into
 `assets/openings_data.json`.
 
 **Single opening template.** `opening.html` uses query-param routing
@@ -94,8 +96,8 @@ confidence, streak) must be serialized into `openings_data.json` by
 `_serialize_openings_data()`. The LLM receives computed values — it does not
 determine the trend.
 
-**CI runs off `main`.** `update.yml` → `report.yml` → `deploy.yml` are
-chained and operate on `main`. `develop` is for code review only.
+**The dataset is not updated.** No workflow collects data. `deploy.yml` is
+dispatched by hand on `main` and publishes the committed files.
 
 ---
 

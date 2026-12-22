@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from ..data_quality import load_observations, month_status, recency
+from ..expected_score import read_engine_delta
 from ..month_window import filter_dataframe_to_tracked_window
 from .data_access import (
     ASSETS_DIR,
@@ -16,8 +18,7 @@ from .data_access import (
     OPENING_LINES_JSON,
     OUTPUT_DIR,
     _load_findings_json,
-    _load_narratives_json,
-    _safe_read_forecasts,
+    _read_history,
     _serialize_openings_data,
 )
 from .pages.engine import render_engine
@@ -31,20 +32,19 @@ from ..report import _forecast_directions
 def run_visualizer() -> None:
     os.makedirs(ASSETS_DIR, exist_ok=True)
 
-    forecasts = _safe_read_forecasts()
-    engine_df = pd.read_csv(ENGINE_CSV) if os.path.exists(ENGINE_CSV) else pd.DataFrame()
+    history = _read_history()
+    engine_df = read_engine_delta(ENGINE_CSV) if os.path.exists(ENGINE_CSV) else pd.DataFrame()
     catalog = pd.read_csv(CATALOG_CSV) if os.path.exists(CATALOG_CSV) else pd.DataFrame()
     findings = _load_findings_json()
-    narratives = _load_narratives_json()
     try:
         long_tail_df = pd.read_csv(LONG_TAIL_CSV) if os.path.exists(LONG_TAIL_CSV) else pd.DataFrame()
     except Exception:
         long_tail_df = pd.DataFrame()
-    try:
-        move_stats_df = pd.read_csv(MOVE_STATS_CSV) if os.path.exists(MOVE_STATS_CSV) else pd.DataFrame()
-        move_stats_df = filter_dataframe_to_tracked_window(move_stats_df, "month")
-    except Exception:
-        move_stats_df = pd.DataFrame()
+    # The table is not committed. Without this check a fresh checkout publishes empty move sections.
+    move_stats_df = pd.read_csv(MOVE_STATS_CSV) if os.path.exists(MOVE_STATS_CSV) else pd.DataFrame()
+    if move_stats_df.empty:
+        raise RuntimeError("move_stats.csv is missing or empty. Rebuild it with: python -m src.move_stats")
+    move_stats_df = filter_dataframe_to_tracked_window(move_stats_df, "month")
 
     assets_root = Path(__file__).resolve().parent.parent / "assets"
     for asset_name in (
@@ -55,6 +55,7 @@ def run_visualizer() -> None:
         "chess-0.10.3.min.js",
         "chessboard-1.0.0.min.js",
         "chessboard-1.0.0.min.css",
+        "plotly-basic-2.35.2.min.js",
     ):
         src = assets_root / asset_name
         if not src.exists():
@@ -85,31 +86,33 @@ def run_visualizer() -> None:
     else:
         print(f"Warning: opening lines source not found at {opening_lines_src}")
 
-    _, trend_signals = _forecast_directions(forecasts)
+    _, trend_signals = _forecast_directions(history)
+    # From the raw answers: the processed table has no months under min_monthly_games, but those are stored too.
+    observed, status = load_observations().rename(columns={"games": "total"}), month_status()
     openings_data = _serialize_openings_data(
-        forecasts,
+        history,
         engine_df,
         catalog,
-        findings,
-        narratives,
         long_tail_df,
         move_stats_df,
         trend_signals=trend_signals,
+        recency={str(eco): recency(rows, status) for eco, rows in observed.groupby("eco")},
     )
 
     overview_html = render_overview(
-        forecasts,
+        history,
         engine_df,
         findings,
         trend_signals=trend_signals,
         openings_data=openings_data,
+        recency=recency(observed, status),
     )
     overview_path = os.path.join(OUTPUT_DIR, "index.html")
     Path(overview_path).write_text(overview_html, encoding="utf-8")
     print(f"Overview written -> {overview_path}")
 
     if not catalog.empty:
-        openings_html = render_openings_table(forecasts, engine_df, catalog)
+        openings_html = render_openings_table(history, engine_df, catalog)
         openings_path = os.path.join(OUTPUT_DIR, "openings.html")
         Path(openings_path).write_text(openings_html, encoding="utf-8")
         print(f"Openings table written -> {openings_path}")
@@ -129,7 +132,7 @@ def run_visualizer() -> None:
     if stale_dir.exists() and stale_dir.is_dir():
         shutil.rmtree(stale_dir)
 
-    families_html = render_families(forecasts, engine_df=engine_df, catalog=catalog, openings_data=openings_data)
+    families_html = render_families(history, engine_df=engine_df, catalog=catalog, openings_data=openings_data)
     families_path = os.path.join(OUTPUT_DIR, "families.html")
     Path(families_path).write_text(families_html, encoding="utf-8")
     print(f"Families page written -> {families_path}")

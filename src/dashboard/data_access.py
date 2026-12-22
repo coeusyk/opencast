@@ -3,7 +3,10 @@ import os
 
 import pandas as pd
 
+from ..expected_score import SCHEMA_VERSION
+from ..explanations import explain
 from ..month_window import filter_dataframe_to_tracked_window, latest_month_str
+from ..move_stats import MIN_LINE_GAMES
 
 _SRC_ROOT = os.path.dirname(os.path.dirname(__file__))
 _REPO_ROOT = os.path.dirname(_SRC_ROOT)
@@ -11,7 +14,6 @@ FORECASTS_CSV = os.path.join(_REPO_ROOT, "data", "output", "forecasts.csv")
 ENGINE_CSV = os.path.join(_REPO_ROOT, "data", "output", "engine_delta.csv")
 CATALOG_CSV = os.path.join(_REPO_ROOT, "data", "openings_catalog.csv")
 FINDINGS_JSON = os.path.join(_REPO_ROOT, "findings", "findings.json")
-NARRATIVES_JSON = os.path.join(_REPO_ROOT, "findings", "narratives.json")
 LONG_TAIL_CSV = os.path.join(_REPO_ROOT, "data", "output", "long_tail_stats.csv")
 MOVE_STATS_CSV = os.path.join(_REPO_ROOT, "data", "output", "move_stats.csv")
 OPENING_LINES_JSON = os.path.join(_REPO_ROOT, "data", "opening_lines.json")
@@ -20,49 +22,38 @@ CONFIG_JSON = os.path.join(_REPO_ROOT, "config.json")
 OUTPUT_DIR = os.path.join(_REPO_ROOT, "data", "output", "dashboard")
 ASSETS_DIR = os.path.join(OUTPUT_DIR, "assets")
 
-FORECAST_COLUMNS = [
-    "eco",
-    "opening_name",
-    "month",
-    "actual",
-    "forecast",
-    "lower_ci",
-    "upper_ci",
-    "is_forecast",
-    "structural_break",
-    "model_tier",
-]
+# The observed part of forecasts.csv. The forecasts in that file are kept as research output and never published.
+HISTORY_COLUMNS = ["eco", "opening_name", "month", "actual", "is_forecast", "structural_break", "model_tier"]
 
 
-def _safe_read_forecasts() -> pd.DataFrame:
-    try:
-        df = pd.read_csv(FORECASTS_CSV)
-    except Exception:
-        return pd.DataFrame(columns=FORECAST_COLUMNS)
+# Engine-human fields copied from engine_delta.csv into each opening record.
+ENGINE_FIELDS = {
+    "engine_cp": int,
+    "engine_reference_score": float,
+    "human_win_rate": float,
+    "human_draw_rate": float,
+    "human_loss_rate": float,
+    "human_expected_score": float,
+    "human_games": int,
+    "delta": float,
+    "interpretation": str,
+}
 
-    for col in FORECAST_COLUMNS:
-        if col not in df.columns:
-            df[col] = None
-    return filter_dataframe_to_tracked_window(df, "month")
+
+def _read_history() -> pd.DataFrame:
+    """Observed monthly win rates with their detected breaks. This is the only reader of forecasts.csv for the site."""
+    df = pd.read_csv(FORECASTS_CSV)
+    return filter_dataframe_to_tracked_window(df.loc[~df["is_forecast"], HISTORY_COLUMNS], "month")
 
 
 def _load_findings_json() -> dict | None:
+    """Load findings, ignoring files whose text describes another version of delta."""
     try:
         with open(FINDINGS_JSON, encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+        return data if data.get("schema_version") == SCHEMA_VERSION else None
     except Exception:
         return None
-
-
-def _load_narratives_json() -> dict:
-    try:
-        with open(NARRATIVES_JSON, encoding="utf-8") as f:
-            data = json.load(f)
-        if not isinstance(data, dict) or "per_opening" not in data:
-            return {"per_opening": {}}
-        return data
-    except Exception:
-        return {"per_opening": {}}
 
 
 def _load_runtime_config() -> dict:
@@ -105,7 +96,7 @@ def _top_lines_for_opening(move_stats_df: pd.DataFrame | None, eco: str, limit: 
     if latest.empty:
         return []
 
-    for col in ("games", "white_win_rate", "share_of_games", "delta_share_12m", "delta_wr_12m"):
+    for col in ("games", "white_win_rate", "share_of_games", "delta_share_12m", "delta_wr_12m", "delta_wr_12m_se"):
         if col not in latest.columns:
             latest[col] = None
 
@@ -114,19 +105,22 @@ def _top_lines_for_opening(move_stats_df: pd.DataFrame | None, eco: str, limit: 
     latest["share_of_games"] = pd.to_numeric(latest["share_of_games"], errors="coerce").fillna(0.0)
     latest["delta_share_12m"] = pd.to_numeric(latest["delta_share_12m"], errors="coerce")
     latest["delta_wr_12m"] = pd.to_numeric(latest["delta_wr_12m"], errors="coerce")
+    latest["delta_wr_12m_se"] = pd.to_numeric(latest["delta_wr_12m_se"], errors="coerce")
 
     cfg = _load_runtime_config()
-    min_games = int(cfg.get("move_line_min_games", 5))
     min_share = float(cfg.get("move_line_min_share", 0.005))
 
-    latest = latest[(latest["games"] >= min_games) & (latest["share_of_games"] >= min_share)].copy()
+    latest = latest[(latest["games"] >= MIN_LINE_GAMES) & (latest["share_of_games"] >= min_share)].copy()
     if latest.empty:
         return []
 
+    # Only the part of a win-rate change beyond its 95% sampling error counts,
+    # otherwise the rarest moves win by chance.
+    beyond_noise = (latest["delta_wr_12m"].abs() - 1.96 * latest["delta_wr_12m_se"]).clip(lower=0)
     latest["trend_score"] = (
         latest["share_of_games"] * 0.65
         + latest["delta_share_12m"].abs().fillna(0.0) * 8.0
-        + latest["delta_wr_12m"].abs().fillna(0.0) * 20.0
+        + beyond_noise.fillna(0.0) * 20.0
     )
 
     top = latest.sort_values(["trend_score", "games"], ascending=[False, False]).head(limit)
@@ -150,39 +144,28 @@ def _top_lines_for_opening(move_stats_df: pd.DataFrame | None, eco: str, limit: 
 
 
 def _serialize_openings_data(
-    forecasts: pd.DataFrame,
+    history: pd.DataFrame,
     engine_df: pd.DataFrame,
     catalog: pd.DataFrame,
-    findings_json: dict | None,
-    narratives: dict | None = None,
     long_tail_df: pd.DataFrame | None = None,
     move_stats_df: pd.DataFrame | None = None,
     trend_signals: dict | None = None,
+    recency: dict[str, dict] | None = None,
 ) -> dict[str, dict]:
-    fallback_narrative = "No analysis available yet."
-    if narratives and "per_opening" in narratives:
-        per_opening = narratives["per_opening"]
-    elif findings_json:
-        per_opening = findings_json.get("per_opening", {})
-    else:
-        per_opening = {}
-
     ecos = catalog["eco"].astype(str).tolist() if (not catalog.empty and "eco" in catalog.columns) else []
-    if not ecos and not forecasts.empty and "eco" in forecasts.columns:
-        ecos = sorted(forecasts["eco"].dropna().astype(str).unique().tolist())
+    if not ecos and not history.empty and "eco" in history.columns:
+        ecos = sorted(history["eco"].dropna().astype(str).unique().tolist())
 
     serialized: dict[str, dict] = {}
 
     for eco in ecos:
-        fc_eco = forecasts[forecasts["eco"] == eco].copy()
-        if not fc_eco.empty:
-            fc_eco = fc_eco.sort_values("month")
+        observed = history[history["eco"] == eco].sort_values("month")
 
         cat_row = catalog[catalog["eco"] == eco] if not catalog.empty else pd.DataFrame()
         name = (
             str(cat_row["name"].iloc[0])
             if (not cat_row.empty and "name" in cat_row.columns)
-            else (str(fc_eco["opening_name"].iloc[0]) if not fc_eco.empty else eco)
+            else (str(observed["opening_name"].iloc[0]) if not observed.empty else eco)
         )
 
         model_tier = None
@@ -192,61 +175,17 @@ def _serialize_openings_data(
             except Exception:
                 model_tier = None
 
-        actuals_rows = fc_eco[fc_eco["is_forecast"] == False] if not fc_eco.empty else pd.DataFrame()
-        forecast_rows = fc_eco[fc_eco["is_forecast"] == True] if not fc_eco.empty else pd.DataFrame()
-
-        actuals = []
-        for _, row in actuals_rows.iterrows():
-            if pd.notna(row.get("actual")):
-                actuals.append({"month": str(row["month"]), "win_rate": float(row["actual"])})
-
-        forecast = []
-        for _, row in forecast_rows.iterrows():
-            forecast.append(
-                {
-                    "month": str(row["month"]),
-                    "value": float(row["forecast"]) if pd.notna(row.get("forecast")) else None,
-                    "lower": float(row["lower_ci"]) if pd.notna(row.get("lower_ci")) else None,
-                    "upper": float(row["upper_ci"]) if pd.notna(row.get("upper_ci")) else None,
-                }
-            )
-
-        forecast_quality = None
-        model_name = None
-        if not forecast_rows.empty and "forecast_quality" in forecast_rows.columns:
-            qual = forecast_rows["forecast_quality"].dropna().astype(str)
-            if not qual.empty:
-                forecast_quality = str(qual.iloc[0]).lower()
-        if not forecast_rows.empty and "model_name" in forecast_rows.columns:
-            names = forecast_rows["model_name"].dropna().astype(str)
-            if not names.empty:
-                model_name = str(names.iloc[0])
-
-        structural_breaks = []
-        if not fc_eco.empty and "structural_break" in fc_eco.columns:
-            structural_breaks = sorted(
-                fc_eco[fc_eco["structural_break"] == True]["month"].astype(str).dropna().unique().tolist()
-            )
+        actuals = [
+            {"month": str(row["month"]), "win_rate": float(row["actual"])}
+            for _, row in observed.iterrows() if pd.notna(row["actual"])
+        ]
+        structural_breaks = sorted(observed[observed["structural_break"] == True]["month"].astype(str).unique().tolist())
 
         ed_row = engine_df[engine_df["eco"] == eco] if not engine_df.empty else pd.DataFrame()
-        if ed_row.empty:
-            engine_cp = None
-            p_engine = None
-            human_win_rate = None
-            delta = None
-            interpretation = None
-        else:
-            engine_cp = int(ed_row["engine_cp"].iloc[0]) if pd.notna(ed_row["engine_cp"].iloc[0]) else None
-            p_engine = float(ed_row["p_engine"].iloc[0]) if pd.notna(ed_row["p_engine"].iloc[0]) else None
-            human_win_rate = (
-                float(ed_row["human_win_rate_2000"].iloc[0])
-                if pd.notna(ed_row["human_win_rate_2000"].iloc[0])
-                else None
-            )
-            delta = float(ed_row["delta"].iloc[0]) if pd.notna(ed_row["delta"].iloc[0]) else None
-            interpretation = str(ed_row["interpretation"].iloc[0]) if pd.notna(ed_row["interpretation"].iloc[0]) else None
-
-        narrative = per_opening.get(eco, fallback_narrative)
+        engine_fields = {
+            field: None if ed_row.empty or pd.isna(ed_row[field].iloc[0]) else cast(ed_row[field].iloc[0])
+            for field, cast in ENGINE_FIELDS.items()
+        }
 
         lt_stats: dict = {}
         if model_tier == 3 and long_tail_df is not None and not long_tail_df.empty:
@@ -267,36 +206,33 @@ def _serialize_openings_data(
         if not cat_row.empty and "data_status" in cat_row.columns:
             data_status = str(cat_row["data_status"].iloc[0])
 
+        seen = (recency or {}).get(eco, {})
         sig = (trend_signals or {}).get(eco)
         latest_tracked_month = latest_month_str(row["month"] for row in actuals)
         lines_driving_trend = _top_lines_for_opening(move_stats_df, eco)
-        if model_tier == 3:
-            forecast_quality = None
-            model_name = None
         serialized[eco] = {
+            "schema_version": SCHEMA_VERSION,
             "name": name,
             "eco_group": eco[0] if eco else None,
             "model_tier": model_tier,
             "data_status": data_status,
             "actuals": actuals,
             "latest_tracked_month": latest_tracked_month,
-            "forecast": forecast,
+            "latest_observed_month": seen.get("latest_observed_month"),
+            "data_completeness": seen.get("data_completeness"),
             "structural_breaks": structural_breaks,
-            "engine_cp": engine_cp,
-            "p_engine": p_engine,
-            "human_win_rate": human_win_rate,
-            "delta": delta,
-            "interpretation": interpretation,
-            "narrative": str(narrative) if narrative is not None else fallback_narrative,
+            **engine_fields,
+            # Cached 1.x pages hide their engine box only when this field is null.
+            "p_engine": None,
             "trend_direction": sig.direction if sig else "stable",
             "trend_slope_per_month": sig.slope_per_month if sig else 0.0,
             "trend_r_squared": sig.r_squared if sig else 0.0,
             "trend_confidence": sig.confidence if sig else "low",
             "trend_streak_months": sig.sustained_months if sig else 0,
-            "forecast_quality": forecast_quality,
-            "model_name": model_name,
+            "trend_since": sig.since if sig else None,
             "lines_driving_trend": lines_driving_trend,
             **lt_stats,
         }
+        serialized[eco]["narrative"] = explain(serialized[eco])
 
     return serialized

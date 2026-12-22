@@ -1,0 +1,39 @@
+name: Tests
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # Playwright 1.59 does not support Ubuntu 26.04, which ubuntu-latest points to.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install uv
+          uv pip install --system -r requirements.lock
+
+      - name: Install Stockfish and Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y stockfish
+          python -m playwright install --with-deps chromium
+
+      # The fetcher tests use a local server only and never contact Lichess.
+      - name: Run Rust fetcher tests
+        run: cargo test --manifest-path fetcher/Cargo.toml
+
+      # -rs lists skipped tests, so a missing browser or engine is visible in the log.
+      - name: Run tests
+        run: python -m pytest -rs

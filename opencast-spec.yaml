@@ -2,7 +2,7 @@ openapi: "3.1.0"
 
 info:
   title: OpenCast Dashboard Data Contract
-  version: "1.0.0"
+  version: "2.1.0"
   description: >
     OpenCast is a static site with no HTTP server. This document defines the
     exact shapes of every JSON object the Python pipeline serialises and the
@@ -12,7 +12,26 @@ info:
 
     Maintenance: update this file whenever data_access.py adds or removes
     fields from _serialize_openings_data(), or whenever families.py changes
-    its FamilySummary aggregation.
+    its FamilySummary aggregation. info.version must equal SCHEMA_VERSION in
+    src/expected_score.py.
+
+    Version 2.0.0 (breaking): `delta` is calculated differently and is not
+    comparable with 1.x. In 1.x it was an unweighted White win rate, which
+    ignored draws, minus a 1/400 logistic of the score of the side to move,
+    which had the wrong sign whenever Black was to move. It is now
+    human_expected_score minus engine_reference_score, both from White's side.
+    `p_engine` was replaced by `engine_reference_score`. `human_win_rate` is
+    now pooled over games. Records without `schema_version` are 1.x.
+
+    Version 2.1.0 (additive): `latest_observed_month`, `data_completeness` and
+    `trend_since`.
+    From this version on `actuals` and everything calculated from them hold
+    accepted months only. See ARCHITECTURE.md, "Data-quality contract".
+
+    Final release: `forecast`, `forecast_quality` and `model_name` were
+    removed, because forecasts are no longer published. No 2.x contract had
+    been published before, so this is still 2.1.0. Published 1.x pages treat a
+    missing `forecast` as empty.
 
 components:
   schemas:
@@ -26,12 +45,12 @@ components:
         Per-ECO record serialised to assets/openings_data.json by
         data_access._serialize_openings_data(). Keyed by ECO code (e.g. "B20").
       required:
+        - schema_version
         - name
         - eco_group
         - model_tier
         - data_status
         - actuals
-        - forecast
         - structural_breaks
         - trend_direction
         - trend_slope_per_month
@@ -41,6 +60,12 @@ components:
         - narrative
         - lines_driving_trend
       properties:
+        schema_version:
+          type: string
+          const: "2.1.0"
+          description: >
+            Version of this contract. Absent in 1.x records. Minor versions only
+            add fields, so the page accepts every 2.x record.
         name:
           type: string
           description: Human-readable opening name from openings_catalog.csv.
@@ -50,12 +75,11 @@ components:
           enum: [A, B, C, D, E]
           description: Single letter derived from the first character of the ECO code.
         model_tier:
-          type: integer
-          enum: [1, 2, 3]
-          nullable: true
+          type: [integer, "null"]
+          enum: [1, 2, 3, null]
           description: >
-            1 = ARIMA + engine delta (≥1 000 avg monthly games, ≥24 months);
-            2 = Holt-Winters trend only (400–999 games);
+            1 = fitted trend and engine delta (≥1 000 avg monthly games, ≥24 months);
+            2 = fitted trend only (400 to 999 games);
             3 = descriptive stats only (<400 games).
         data_status:
           type: string
@@ -67,52 +91,89 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ActualPoint'
-          description: Monthly observed win-rate data points, sorted ascending.
+          description: >
+            Monthly observed win rates of accepted months, sorted ascending. Months
+            that are not accepted or have too few games are absent, not filled.
         latest_tracked_month:
-          type: string
-          nullable: true
-          description: Most recent month with observed win-rate data (YYYY-MM), from actuals.
-        forecast:
-          type: array
-          items:
-            $ref: '#/components/schemas/ForecastPoint'
-          description: Forecast data points (is_forecast = true rows). Empty for Tier-3.
+          type: [string, "null"]
+          description: Newest accepted month of this opening (YYYY-MM), from actuals.
+        latest_observed_month:
+          type: [string, "null"]
+          description: >
+            Newest month with stored games for this opening (YYYY-MM), whether or
+            not it is used. Null when there is none.
+        data_completeness:
+          type: [string, "null"]
+          enum: [accepted, suspected_partial, unverified, null]
+          description: >
+            Status of latest_observed_month in the whole dataset. Anything but
+            accepted means that this month is left out of every calculation.
         structural_breaks:
           type: array
           items:
             type: string
             description: ISO date string (YYYY-MM-DD or YYYY-MM-01).
-          description: Months where a structural break was detected (Chow test).
+          description: >
+            At most one month, where a Chow scan found the largest change in the
+            win-rate line. The scan is not corrected for trying many months and
+            flags about 11% of 39-month series that contain no change.
 
-        # Engine delta fields (Tier-1 only; null for Tier-2/3)
+        # Engine-human comparison (Tier-1 only; all null for Tier-2/3 and when
+        # there are no human games). Everything is from White's side. Formulas,
+        # provenance and limits: ARCHITECTURE.md, "Engine-human comparison contract".
         engine_cp:
-          type: integer
-          nullable: true
-          description: Stockfish centipawn evaluation at depth 20.
-        p_engine:
-          type: number
-          format: float
-          nullable: true
+          type: [integer, "null"]
           description: >
-            Engine win probability derived from engine_cp via the logistic
-            formula used in engine_delta.py.
+            Stockfish centipawn evaluation at depth 20. Positive = better for
+            White, whoever is to move. A forced mate is 10000 or -10000.
+        engine_reference_score:
+          type: [number, "null"]
+          format: float
+          description: >
+            Heuristic reference on a 0-1 score scale, derived from engine_cp with
+            the Lichess winning-chances curve. Not observed, and not a prediction
+            calibrated for 2000-rated blitz.
         human_win_rate:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
-          description: Observed human win rate (white) at 2000-rated blitz.
-        delta:
-          type: number
+          description: Observed share of games won by White, pooled over all tracked months.
+        human_draw_rate:
+          type: [number, "null"]
           format: float
-          nullable: true
+          description: Observed share of drawn games, pooled the same way.
+        human_loss_rate:
+          type: [number, "null"]
+          format: float
+          description: Observed share of games lost by White, pooled the same way.
+        human_expected_score:
+          type: [number, "null"]
+          format: float
           description: >
-            human_win_rate − p_engine.
-            Positive = humans outperform engine prediction.
-            Negative = engine outperforms human play.
+            Observed average score for White, (wins + 0.5 * draws) / games,
+            pooled the same way.
+        human_games:
+          type: [integer, "null"]
+          description: Number of games behind the human fields.
+        delta:
+          type: [number, "null"]
+          format: float
+          description: >
+            human_expected_score - engine_reference_score, as a fraction
+            (0.01 = 1 percentage point). Positive = the human score is above the
+            reference. It does not measure difficulty, practicality or misplay.
         interpretation:
-          type: string
-          nullable: true
-          description: Text label for the delta magnitude (e.g. "humans outperform engine").
+          type: [string, "null"]
+          description: >
+            Neutral text label for delta, with a threshold of 4 percentage points
+            (e.g. "human score is above the engine reference").
+
+        p_engine:
+          type: "null"
+          deprecated: true
+          description: >
+            1.x field, always null. A 1.x page still in a browser cache then
+            hides its engine box instead of showing "NaN%". Can be dropped in
+            the release after 2.0.0.
 
         # Trend signal fields (from trend_classifier.TrendSignal)
         trend_direction:
@@ -121,7 +182,7 @@ components:
         trend_slope_per_month:
           type: number
           format: float
-          description: Slope of the win-rate trend in percentage-points per month.
+          description: Slope of the win-rate trend per calendar month, as a fraction (0.001 is 0.1 pp).
         trend_r_squared:
           type: number
           format: float
@@ -132,23 +193,18 @@ components:
         trend_streak_months:
           type: integer
           description: Number of consecutive months the current trend direction has held.
-
-        # Forecast quality (cleared to null for Tier-3)
-        forecast_quality:
-          type: string
-          enum: [high, medium, low]
-          nullable: true
+        trend_since:
+          type: [string, "null"]
           description: >
-            Model fit quality derived from residual diagnostics.
-            Null for Tier-3 openings.
-        model_name:
-          type: string
-          nullable: true
-          description: Name of the selected forecast model (e.g. "ARIMA(1,1,0)").
+            First month (YYYY-MM) of the window the trend is fitted to: the last
+            structural break, otherwise the last 12 calendar months. Null when
+            the window has fewer than 3 months.
 
         narrative:
           type: string
-          description: LLM-generated or templated analysis paragraph for this opening.
+          description: >
+            Analysis text, built from this record by the fixed rules in
+            src/explanations.py. Every number in it is a field of the record.
 
         lines_driving_trend:
           type: array
@@ -160,29 +216,23 @@ components:
 
         # Tier-3 extras (present only when model_tier == 3)
         last_month:
-          type: string
-          nullable: true
+          type: [string, "null"]
           description: Most recent month with data (Tier-3 only).
         last_win_rate:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
         mean_win_rate:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
         std_win_rate:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
         ma3:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: 3-month moving average of win rate.
         months_available:
-          type: integer
-          nullable: true
+          type: [integer, "null"]
 
     # ──────────────────────────────────────────────────────────────────────
     ActualPoint:
@@ -199,31 +249,6 @@ components:
           format: float
           description: Observed white win rate (0–1).
           example: 0.4923
-
-    # ──────────────────────────────────────────────────────────────────────
-    ForecastPoint:
-      type: object
-      description: A single monthly forecast data point with confidence interval.
-      required: [month]
-      properties:
-        month:
-          type: string
-          description: ISO date string (YYYY-MM-DD).
-        value:
-          type: number
-          format: float
-          nullable: true
-          description: Point forecast (0–1).
-        lower:
-          type: number
-          format: float
-          nullable: true
-          description: Lower confidence interval bound.
-        upper:
-          type: number
-          format: float
-          nullable: true
-          description: Upper confidence interval bound.
 
     # ──────────────────────────────────────────────────────────────────────
     MoveLine:
@@ -247,24 +272,26 @@ components:
           type: integer
           description: Number of games this move was played in the given month.
         white_win_rate:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: White win rate after this move (0–1).
         share_of_games:
           type: number
           format: float
           description: Fraction of games in this opening that chose this move.
         delta_share_12m:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
-          description: 12-month change in share_of_games (positive = growing popularity).
+          description: >
+            Change in share_of_games against the same month a year earlier
+            (positive = growing popularity). Null when that month is not stored
+            or the move was not listed in it.
         delta_wr_12m:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
-          description: 12-month change in white_win_rate.
+          description: >
+            Change in white_win_rate against the same month a year earlier.
+            Also null when either month has fewer than 100 games with the move.
 
     # ──────────────────────────────────────────────────────────────────────
     # Aggregated per-family summary computed at build time in families.py.
@@ -285,19 +312,16 @@ components:
           type: integer
           description: Number of distinct ECO codes tracked in this family.
         avg_wr:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: Mean win rate across openings in this family.
         min_wr:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: Minimum per-opening mean win rate.
         max_wr:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: Maximum per-opening mean win rate.
         tier_counts:
           type: object
@@ -320,37 +344,23 @@ components:
             falling:
               type: integer
         top_eco:
-          type: string
-          nullable: true
+          type: [string, "null"]
           description: ECO code of the opening with the largest absolute engine delta.
         top_name:
-          type: string
-          nullable: true
+          type: [string, "null"]
           description: Name of the top outlier opening.
         top_delta:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: Engine delta of the top outlier (signed).
         avg_delta:
-          type: number
+          type: [number, "null"]
           format: float
-          nullable: true
           description: >
             Mean signed delta across family openings with non-null delta.
             Used for the ENGINE GAP chip colour threshold (±0.5 pp).
-        forecast_quality_counts:
-          type: object
-          description: Count of openings at each forecast quality level.
-          properties:
-            high:
-              type: integer
-            medium:
-              type: integer
-            low:
-              type: integer
         regime_changes:
           type: integer
           description: >
             Total count of structural_breaks entries across all openings in
-            this family. Drives the REGIME CHANGES chip on the family card.
+            this family. Drives the POSSIBLE BREAKS chip on the family card.

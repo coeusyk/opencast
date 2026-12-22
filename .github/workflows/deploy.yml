@@ -1,5 +1,7 @@
 name: Deploy Dashboard
 
+# Publishes the frozen dataset. It is built from committed files only, without an engine or a request to Lichess.
+# The only credential is the one GitHub issues to the job itself for the Pages deployment.
 on:
   workflow_dispatch:   # manual trigger, always available
 
@@ -28,40 +30,26 @@ jobs:
         run: pip install uv
 
       - name: Install Python dependencies
-        run: uv pip install --system -r requirements.txt
+        run: uv pip install --system -r requirements.lock
+
+      # move_stats.csv is not committed. It is rebuilt from data/raw/ in about a second.
+      - name: Rebuild the move table
+        run: python -m src.move_stats
 
       - name: Build modular dashboard
         # findings/findings.json is read by run_visualizer() if it exists;
         # if it has not been generated yet the dashboard still renders (graceful degradation).
         run: python -c "from src.visualizer import run_visualizer; run_visualizer()"
 
-      - name: Check if GitHub Pages is enabled
-        id: pages-check
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          status_code=$(curl -s -o /dev/null -w "%{http_code}" \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${{ github.repository }}/pages")
-          if [ "$status_code" = "200" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::GitHub Pages is not enabled for ${{ github.repository }}. Enable it in Settings > Pages > Source: GitHub Actions."
-          fi
-
+      # Fails if Pages is not enabled for the repository, so a run without a deployment cannot look successful.
       - name: Configure GitHub Pages
-        if: steps.pages-check.outputs.enabled == 'true'
         uses: actions/configure-pages@v5
 
       - name: Upload dashboard as Pages artifact
-        if: steps.pages-check.outputs.enabled == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: data/output/dashboard/
 
       - name: Deploy to GitHub Pages
-        if: steps.pages-check.outputs.enabled == 'true'
         id: deploy-pages
         uses: actions/deploy-pages@v5

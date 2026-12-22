@@ -3,6 +3,7 @@ import math
 import pandas as pd
 import plotly.graph_objects as go
 
+from ..expected_score import engine_reference_score
 from ..month_window import max_tracked_months
 from .data_access import _config_float, _config_int
 from .tokens import (
@@ -35,67 +36,24 @@ def _reps_by_max_delta(engine_df: pd.DataFrame) -> list[str]:
     return reps
 
 
-def _build_panel1_figure(forecasts: pd.DataFrame, engine_df: pd.DataFrame) -> go.Figure:
+def _build_panel1_figure(history: pd.DataFrame, engine_df: pd.DataFrame) -> go.Figure:
     fig = go.Figure()
-    top_ecos = _reps_by_max_delta(engine_df)
-    all_break_months: set = set()
-
-    for eco, color in zip(top_ecos, LINE_COLORS):
-        grp = forecasts[forecasts["eco"] == eco].copy()
+    for eco, color in zip(_reps_by_max_delta(engine_df), LINE_COLORS):
+        grp = history[history["eco"] == eco].sort_values("month")
         if grp.empty:
             continue
-
-        grp["month"] = pd.to_datetime(grp["month"])
-        grp = grp.sort_values("month")
-        actuals = grp[grp["is_forecast"] == False]
-        fc_rows = grp[grp["is_forecast"] == True]
-
         fig.add_trace(
             go.Scatter(
-                x=actuals["month"],
-                y=actuals["actual"],
+                x=pd.to_datetime(grp["month"]),
+                y=grp["actual"],
                 name=eco,
                 mode="lines",
                 line=dict(color=color, width=2),
             )
         )
 
-        if not fc_rows.empty:
-            fig.add_trace(
-                go.Scatter(
-                    x=fc_rows["month"],
-                    y=fc_rows["forecast"],
-                    name=f"{eco} forecast",
-                    mode="lines",
-                    line=dict(color=color, dash="dash", width=1.5),
-                    showlegend=False,
-                )
-            )
-            fig.add_trace(
-                go.Scatter(
-                    x=pd.concat([fc_rows["month"], fc_rows["month"].iloc[::-1]]),
-                    y=pd.concat([fc_rows["upper_ci"], fc_rows["lower_ci"].iloc[::-1]]),
-                    fill="toself",
-                    fillcolor=_hex_to_rgba(color),
-                    line=dict(color="rgba(0,0,0,0)"),
-                    showlegend=False,
-                    name=f"{eco} CI",
-                )
-            )
-
-        breaks = actuals[actuals["structural_break"] == True]["month"]
-        for brk in breaks:
-            all_break_months.add(brk)
-
-    if all_break_months:
-        for brk in sorted(all_break_months)[-3:]:
-            fig.add_vline(
-                x=brk.timestamp() * 1000,
-                line=dict(color="rgba(255,255,255,0.15)", dash="dot", width=1),
-            )
-
     fig.update_layout(
-        title="Win Rate Forecast by Opening",
+        title="Observed Monthly Win Rate, One Opening per ECO Family",
         xaxis_title="Month",
         yaxis_title="White Win Rate",
         legend=dict(
@@ -137,12 +95,12 @@ def _build_panel2_figure(engine_df: pd.DataFrame) -> go.Figure:
             fig.add_trace(
                 go.Scatter(
                     x=bg["engine_cp"],
-                    y=bg["human_win_rate_2000"],
+                    y=bg["human_expected_score"],
                     mode="markers",
                     name=f"ECO {eco_cat}",
                     text=bg["eco"],
                     marker=dict(color=color, size=8, opacity=0.35, line=dict(width=0)),
-                    hovertemplate="<b>%{text}</b><br>Engine cp: %{x}<br>Win rate: %{y:.3f}<br><extra></extra>",
+                    hovertemplate="<b>%{text}</b><br>Engine cp: %{x}<br>Human expected score: %{y:.3f}<br><extra></extra>",
                     showlegend=True,
                 )
             )
@@ -151,25 +109,24 @@ def _build_panel2_figure(engine_df: pd.DataFrame) -> go.Figure:
             fig.add_trace(
                 go.Scatter(
                     x=hl["engine_cp"],
-                    y=hl["human_win_rate_2000"],
+                    y=hl["human_expected_score"],
                     mode="markers+text",
                     name=f"ECO {eco_cat} (outlier)",
                     text=hl["eco"],
                     textposition="top center",
                     marker=dict(color=color, size=11, opacity=1.0, line=dict(width=1, color=PANEL_BG)),
-                    hovertemplate="<b>%{text}</b><br>Engine cp: %{x}<br>Win rate: %{y:.3f}<br><extra></extra>",
+                    hovertemplate="<b>%{text}</b><br>Engine cp: %{x}<br>Human expected score: %{y:.3f}<br><extra></extra>",
                     showlegend=False,
                 )
             )
 
     cp_range = list(range(-300, 301, 10))
-    ref_probs = [1.0 / (1.0 + 10 ** (-cp / 400)) for cp in cp_range]
     fig.add_trace(
         go.Scatter(
             x=cp_range,
-            y=ref_probs,
+            y=[engine_reference_score(cp) for cp in cp_range],
             mode="lines",
-            name="Engine expected",
+            name="Engine reference",
             line=dict(color=TEXT_SECONDARY, dash="dash", width=1),
         )
     )
@@ -177,13 +134,11 @@ def _build_panel2_figure(engine_df: pd.DataFrame) -> go.Figure:
     fig.add_hline(y=0.5, line=dict(color=GRID_COLOR, width=1, dash="dot"))
     fig.add_vline(x=0, line=dict(color=GRID_COLOR, width=1, dash="dot"))
 
-    quadrants = [
-        (-220, 0.537, "Humans overperform<br><i>practical play favoured</i>"),
-        (220, 0.537, "Engine strength<br><i>well executed</i>"),
-        (-220, 0.463, "Objectively weak<br><i>& underplayed</i>"),
-        (220, 0.463, "Theory-dependent<br><i>advantage lost in play</i>"),
+    regions = [
+        (-180, 0.6, "Human score above<br>engine reference"),
+        (180, 0.4, "Human score below<br>engine reference"),
     ]
-    for qx, qy, qtxt in quadrants:
+    for qx, qy, qtxt in regions:
         fig.add_annotation(
             x=qx,
             y=qy,
@@ -195,9 +150,9 @@ def _build_panel2_figure(engine_df: pd.DataFrame) -> go.Figure:
         )
 
     fig.update_layout(
-        title="Engine Delta: Human vs Engine Win Rate",
-        xaxis_title="Engine centipawn score",
-        yaxis_title="Human win rate (2000+)",
+        title="Human Expected Score vs Engine Reference",
+        xaxis_title="Engine score for White (centipawns)",
+        yaxis_title="White expected score (2000-rated blitz)",
         legend=dict(
             orientation="h",
             x=0.5,
@@ -215,15 +170,15 @@ def _build_panel2_figure(engine_df: pd.DataFrame) -> go.Figure:
 
 
 def _build_panel3_figure(engine_df: pd.DataFrame) -> go.Figure:
-    """Bar chart of avg human win rate per ECO family (A-E)."""
+    """Bar chart of avg human expected score per ECO family (A-E)."""
     fig = go.Figure()
-    if engine_df.empty or "human_win_rate_2000" not in engine_df.columns:
+    if engine_df.empty:
         _apply_plotly_typography(fig, title_size=16)
         return fig
 
     df = engine_df.copy()
     df["group"] = df["eco"].str[0]
-    group_avg = df.groupby("group")["human_win_rate_2000"].mean()
+    group_avg = df.groupby("group")["human_expected_score"].mean()
     colors = [ECO_COLORS.get(g, TEXT_SECONDARY) for g in group_avg.index]
 
     fig.add_trace(
@@ -234,7 +189,7 @@ def _build_panel3_figure(engine_df: pd.DataFrame) -> go.Figure:
             text=[f"{v:.3f}" for v in group_avg.values],
             textposition="outside",
             textfont=dict(color=TEXT_PRIMARY),
-            hovertemplate="ECO %{x}<br>Avg win rate: %{y:.4f}<extra></extra>",
+            hovertemplate="ECO %{x}<br>Avg expected score: %{y:.4f}<extra></extra>",
         )
     )
 
@@ -246,9 +201,9 @@ def _build_panel3_figure(engine_df: pd.DataFrame) -> go.Figure:
     )
 
     fig.update_layout(
-        title="Average Human Win Rate by ECO Family",
+        title="Average Human Expected Score by ECO Family",
         xaxis_title="ECO Family",
-        yaxis_title="Avg White Win Rate (2000+)",
+        yaxis_title="Avg White expected score (2000-rated blitz)",
         yaxis=dict(
             range=[
                 _config_float("dashboard_win_rate_axis_min", 0.46),
@@ -271,9 +226,6 @@ FAMILY_ISSUE_COLORS: dict[str, str] = {
 }
 _FAMILIES_ORDER = ["A", "B", "C", "D", "E"]
 _PLOTLY_CFG = {"scrollZoom": False, "displayModeBar": False}
-PLOTLY_CDN_SCRIPT = (
-    '<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>'
-)
 
 
 def _sort_month_keys(months: list[str]) -> list[str]:
@@ -428,7 +380,7 @@ def _build_regime_scatter_figure(
 
     if not points or (min_points > 0 and len(points) < min_points):
         empty_msg = (
-            "No significant regime changes detected."
+            "Too few detected breaks to draw a chart."
             if min_points > 0
             else "No structural break data available."
         )
@@ -489,9 +441,8 @@ def _build_compare_families_figure(openings_data: dict) -> go.Figure:
     fm = _family_monthly_from_openings(openings_data)
     compare_months = min(_config_int("dashboard_compare_months", 24), max_tracked_months())
 
-    all_months = _sort_month_keys([
-        m for fam in _FAMILIES_ORDER for m in (fm.get(fam) or {})
-    ])
+    # Each month once, although every family has it.
+    all_months = _sort_month_keys(list({m for fam in _FAMILIES_ORDER for m in (fm.get(fam) or {})}))
     months = all_months[-compare_months:] if all_months else []
     x_vals = [pd.to_datetime(m) for m in months]
 
