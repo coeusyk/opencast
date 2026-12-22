@@ -28,6 +28,11 @@ info:
     From this version on `actuals` and everything calculated from them hold
     accepted months only. See ARCHITECTURE.md, "Data-quality contract".
 
+    Final release: `forecast`, `forecast_quality` and `model_name` were
+    removed, because forecasts are no longer published. No 2.x contract had
+    been published before, so this is still 2.1.0. Published 1.x pages treat a
+    missing `forecast` as empty.
+
 components:
   schemas:
 
@@ -46,7 +51,6 @@ components:
         - model_tier
         - data_status
         - actuals
-        - forecast
         - structural_breaks
         - trend_direction
         - trend_slope_per_month
@@ -104,17 +108,15 @@ components:
           description: >
             Status of latest_observed_month in the whole dataset. Anything but
             accepted means that this month is left out of every calculation.
-        forecast:
-          type: array
-          items:
-            $ref: '#/components/schemas/ForecastPoint'
-          description: Forecast data points (is_forecast = true rows). Empty for Tier-3.
         structural_breaks:
           type: array
           items:
             type: string
             description: ISO date string (YYYY-MM-DD or YYYY-MM-01).
-          description: Months where a structural break was detected (Chow test).
+          description: >
+            At most one month, where a Chow scan found the largest change in the
+            win-rate line. The scan is not corrected for trying many months and
+            flags about 11% of 39-month series that contain no change.
 
         # Engine-human comparison (Tier-1 only; all null for Tier-2/3 and when
         # there are no human games). Everything is from White's side. Formulas,
@@ -198,17 +200,6 @@ components:
             structural break, otherwise the last 12 calendar months. Null when
             the window has fewer than 3 months.
 
-        # Forecast quality (cleared to null for Tier-3)
-        forecast_quality:
-          type: [string, "null"]
-          enum: [high, medium, low, null]
-          description: >
-            Model fit quality derived from residual diagnostics.
-            Null for Tier-3 openings.
-        model_name:
-          type: [string, "null"]
-          description: Name of the selected forecast model (e.g. "ARIMA(1,1,0)").
-
         narrative:
           type: string
           description: >
@@ -258,28 +249,6 @@ components:
           format: float
           description: Observed white win rate (0–1).
           example: 0.4923
-
-    # ──────────────────────────────────────────────────────────────────────
-    ForecastPoint:
-      type: object
-      description: A single monthly forecast data point with confidence interval.
-      required: [month]
-      properties:
-        month:
-          type: string
-          description: ISO date string (YYYY-MM-DD).
-        value:
-          type: [number, "null"]
-          format: float
-          description: Point forecast (0–1).
-        lower:
-          type: [number, "null"]
-          format: float
-          description: Lower confidence interval bound.
-        upper:
-          type: [number, "null"]
-          format: float
-          description: Upper confidence interval bound.
 
     # ──────────────────────────────────────────────────────────────────────
     MoveLine:
@@ -390,18 +359,8 @@ components:
           description: >
             Mean signed delta across family openings with non-null delta.
             Used for the ENGINE GAP chip colour threshold (±0.5 pp).
-        forecast_quality_counts:
-          type: object
-          description: Count of openings at each forecast quality level.
-          properties:
-            high:
-              type: integer
-            medium:
-              type: integer
-            low:
-              type: integer
         regime_changes:
           type: integer
           description: >
             Total count of structural_breaks entries across all openings in
-            this family. Drives the REGIME CHANGES chip on the family card.
+            this family. Drives the POSSIBLE BREAKS chip on the family card.

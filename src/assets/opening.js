@@ -11,7 +11,7 @@ const BODY_FONT = THEME.bodyFont || "'Inter', system-ui, sans-serif";
 const FALLBACK_NARRATIVE = window.__OPENCAST_FALLBACK_NARRATIVE__ || "No analysis available yet.";
 const SCHEMA_MAJOR = "2"; // major part of SCHEMA_VERSION in src/expected_score.py. Minor versions only add fields.
 const ENGINE_NUMBERS = ["engine_cp", "engine_reference_score", "human_win_rate", "human_draw_rate", "human_loss_rate", "human_expected_score", "human_games", "delta"];
-const TIER_TOOLTIP = "T1: >=1000 avg monthly games + >=24 months -> model-selected forecast + engine evaluation\nT2: 400-999 avg monthly games -> model-selected trend, no engine delta\nT3: <400 avg monthly games -> descriptive stats only";
+const TIER_TOOLTIP = "T1: >=1000 avg monthly games + >=24 months -> trend + engine comparison\nT2: 400-999 avg monthly games -> trend, no engine comparison\nT3: <400 avg monthly games -> descriptive stats only";
 
 function safeText(tag, text, attrs) {
 	const el = document.createElement(tag);
@@ -54,14 +54,6 @@ function syncBackLink() {
 		if (backLink) backLink.href = resolvedHref;
 		if (mobileBackLink) mobileBackLink.href = resolvedHref;
 	}
-}
-
-function hexToRgba(hexColor, alpha) {
-	const h = String(hexColor || "").replace("#", "");
-	const r = parseInt(h.slice(0, 2), 16);
-	const g = parseInt(h.slice(2, 4), 16);
-	const b = parseInt(h.slice(4, 6), 16);
-	return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 function isCompatible(record) {
@@ -316,18 +308,18 @@ function renderHistoricalSummary(data) {
 	historicalSummaryBox.appendChild(setStyle(safeText("h3", "Historical Summary"), "margin:0 0 0.85rem;"));
 	const grid = safeText("div", "");
 	grid.className = "historical-grid";
-	appendStatCard(grid, "3-Month Avg", fmt(avg3));
-	appendStatCard(grid, "12-Month Avg", fmt(avg12));
+	appendStatCard(grid, "Last 3 Months Avg", fmt(avg3));
+	appendStatCard(grid, "Last 12 Months Avg", fmt(avg12));
 	appendStatCard(grid, "Months Above 50%", `${above50} / ${vals.length} months`);
 	historicalSummaryBox.appendChild(grid);
-	historicalSummaryBox.appendChild(setStyle(safeText("p", `Based on ${vals.length} months of data.`), `margin:0.6rem 0 0;font-size:0.78rem;color:${TEXT_SECONDARY};`));
+	historicalSummaryBox.appendChild(setStyle(safeText("p", `White's win rate over ${vals.length} months, ${actuals[0].month.slice(0, 7)} to ${actuals[actuals.length - 1].month.slice(0, 7)}. Draws do not count as wins.`), `margin:0.6rem 0 0;font-size:0.78rem;color:${TEXT_SECONDARY};`));
 }
 
-function renderForecastStats(data) {
-	const forecastStatsBox = document.getElementById("forecast-stats-box");
+function renderTrendStats(data) {
+	const trendStatsBox = document.getElementById("trend-stats-box");
 	if (Number(data.model_tier) === 3) {
-		forecastStatsBox.style.display = "none";
-		clearNode(forecastStatsBox);
+		trendStatsBox.style.display = "none";
+		clearNode(trendStatsBox);
 		return;
 	}
 	const slope = Number(data.trend_slope_per_month);
@@ -336,9 +328,9 @@ function renderForecastStats(data) {
 	const conf = String(data.trend_confidence || "low").toLowerCase();
 	const slopeTxt = Number.isFinite(slope) ? `${slope >= 0 ? "+" : ""}${(slope * 100).toFixed(4)} pp/month` : "—";
 	const confColor = conf === "high" ? "#7BE495" : conf === "medium" ? "#F6C177" : TEXT_SECONDARY;
-	clearNode(forecastStatsBox);
-	forecastStatsBox.style.display = "block";
-	forecastStatsBox.appendChild(setStyle(safeText("h3", "Trend Signal"), "margin:0 0 0.85rem;"));
+	clearNode(trendStatsBox);
+	trendStatsBox.style.display = "block";
+	trendStatsBox.appendChild(setStyle(safeText("h3", "Fitted Trend"), "margin:0 0 0.85rem;"));
 	const wrap = safeText("div", "");
 	setStyle(wrap, "display:flex;flex-wrap:wrap;gap:0.6rem;");
 	for (const [label, value] of [["Slope", slopeTxt], ["R²", Number.isFinite(r2) ? r2.toFixed(3) : "—"], ["Sustained", Number.isFinite(streak) ? `${streak} months` : "—"], ["Confidence", conf]]) {
@@ -353,7 +345,8 @@ function renderForecastStats(data) {
 		chip.append(labelEl, valueEl);
 		wrap.appendChild(chip);
 	}
-	forecastStatsBox.appendChild(wrap);
+	trendStatsBox.appendChild(wrap);
+	trendStatsBox.appendChild(setStyle(safeText("p", "A straight line through the observed months since the last detected break, or the last 12 months. It describes that period only."), `margin:0.6rem 0 0;font-size:0.78rem;color:${TEXT_SECONDARY};`));
 }
 
 function renderStructuralBreaks(data) {
@@ -366,13 +359,13 @@ function renderStructuralBreaks(data) {
 	}
 	clearNode(breaksBox);
 	breaksBox.style.display = "block";
-	breaksBox.appendChild(setStyle(safeText("h3", "Structural Breaks Detected"), "margin:0 0 0.5rem;"));
-	breaksBox.appendChild(setStyle(safeText("p", "Statistical regime changes (Chow test) detected at:"), `margin:0 0 0.6rem;font-size:0.82rem;color:${TEXT_SECONDARY};`));
+	breaksBox.appendChild(setStyle(safeText("h3", "Possible Break in the Series"), "margin:0 0 0.5rem;"));
+	breaksBox.appendChild(setStyle(safeText("p", "A Chow scan found the largest change in the win-rate line at:"), `margin:0 0 0.6rem;font-size:0.82rem;color:${TEXT_SECONDARY};`));
 	const wrap = safeText("div", "");
 	setStyle(wrap, "display:flex;gap:0.5rem;flex-wrap:wrap;");
 	for (const brk of breaks) wrap.appendChild(setStyle(safeText("span", brk), "padding:0.2em 0.65em;background:rgba(246,193,119,0.12);border:1px solid rgba(246,193,119,0.25);border-radius:4px;color:#F6C177;font-size:0.8rem;"));
 	breaksBox.appendChild(wrap);
-	breaksBox.appendChild(setStyle(safeText("p", "Win-rate behaviour may differ significantly before and after these dates."), `margin:0.6rem 0 0;font-size:0.78rem;color:${TEXT_SECONDARY};opacity:0.7;`));
+	breaksBox.appendChild(setStyle(safeText("p", "The scan also flags about one in nine series that contain no change at all, so this can be chance. It says nothing about a cause."), `margin:0.6rem 0 0;font-size:0.78rem;color:${TEXT_SECONDARY};`));
 }
 
 function renderLinesDrivingTrend(data) {
@@ -387,12 +380,12 @@ function renderLinesDrivingTrend(data) {
 	const fmtPp = (v) => { if (v == null) return "—"; const pp = (v * 100).toFixed(2); return (v >= 0 ? "+" : "") + pp + " pp"; };
 	clearNode(box);
 	box.style.display = "block";
-	box.appendChild(safeText("h3", "Lines Driving The Trend"));
+	box.appendChild(safeText("h3", "Next Moves and Their 12-Month Change"));
 	const trackedMonth = (data.latest_tracked_month || "").slice(0, 7);
 	const linesMonth = lines[0] && lines[0].month ? String(lines[0].month).slice(0, 7) : "";
 	const observedMonth = (data.latest_observed_month || "").slice(0, 7);
 	const month = linesMonth || trackedMonth;
-	let asOf = "Top move choices by volume and 12-month win-rate movement.";
+	let asOf = "Up to three moves, chosen by share of games and size of the 12-month change.";
 	if (month) asOf += ` Move lines are from ${month}.`;
 	if (month && observedMonth > month && data.data_completeness !== "accepted") {
 		asOf += ` Newer games exist up to ${observedMonth}, but that month is ${String(data.data_completeness || "unverified").replaceAll("_", " ")} and left out.`;
@@ -422,7 +415,7 @@ function buildTierLegendTable() {
 	const table = document.createElement("table");
 	table.style.cssText = `border-collapse:collapse;font-size:0.825rem;color:${TEXT_SECONDARY};`;
 	const tbody = document.createElement("tbody");
-	for (const [tier, desc, cls] of [["T1", "≥ 1 000 avg monthly games + ≥ 24 months of data — model-selected forecasting & engine evaluation", "tier-badge-1"], ["T2", "400 – 999 avg monthly games — model-selected trend estimation, no engine delta", "tier-badge-2"], ["T3", "< 400 avg monthly games — descriptive stats only, insufficient volume for modelling", "tier-badge-3"]]) {
+	for (const [tier, desc, cls] of [["T1", "≥ 1 000 avg monthly games + ≥ 24 months of data: trend and engine comparison", "tier-badge-1"], ["T2", "400 – 999 avg monthly games: trend, no engine comparison", "tier-badge-2"], ["T3", "< 400 avg monthly games: descriptive stats only", "tier-badge-3"]]) {
 		const tr = document.createElement("tr");
 		const left = document.createElement("td");
 		left.style.cssText = "padding:0.3rem 1.2rem 0.3rem 0;white-space:nowrap;";
@@ -489,8 +482,6 @@ function renderOpening(eco, opening, openingLines) {
 	document.title = `${eco} – ${name} | OpenCast`;
 	const tier = opening.model_tier;
 	const tierBadge = document.getElementById("opening-tier-badge");
-	const modelBadge = document.getElementById("opening-model-badge");
-	const qualityBadge = document.getElementById("opening-forecast-quality-badge");
 	if (tier) {
 		tierBadge.className = `tier-badge tier-badge-${tier}`;
 		tierBadge.textContent = `T${tier}`;
@@ -498,22 +489,6 @@ function renderOpening(eco, opening, openingLines) {
 	} else {
 		tierBadge.className = "";
 		tierBadge.textContent = "";
-	}
-	const modelName = String(opening.model_name || "").trim();
-	if (modelName && tier !== 3) {
-		modelBadge.className = "meta-badge";
-		modelBadge.textContent = `Model: ${modelName.replaceAll("_", "-")}`;
-	} else {
-		modelBadge.className = "";
-		modelBadge.textContent = "";
-	}
-	const quality = String(opening.forecast_quality || "").toLowerCase();
-	if (quality && tier !== 3) {
-		qualityBadge.className = `meta-badge quality-${quality}`;
-		qualityBadge.textContent = `Forecast confidence: ${quality}`;
-	} else {
-		qualityBadge.className = "";
-		qualityBadge.textContent = "";
 	}
 	const narrativeBox = document.getElementById("opening-narrative");
 	const narrative = opening.narrative || FALLBACK_NARRATIVE;
@@ -529,7 +504,7 @@ function renderOpening(eco, opening, openingLines) {
 	}
 	renderOpeningBoard(eco, openingLines);
 	renderHistoricalSummary(opening);
-	renderForecastStats(opening);
+	renderTrendStats(opening);
 	renderStructuralBreaks(opening);
 	renderLinesDrivingTrend(opening);
 	const chartEl = document.getElementById("opening-chart");
@@ -538,7 +513,7 @@ function renderOpening(eco, opening, openingLines) {
 		engineBox.style.display = "none";
 		engineBox.innerHTML = "";
 		document.getElementById("lines-box").style.display = "none";
-		document.getElementById("forecast-stats-box").style.display = "none";
+		document.getElementById("trend-stats-box").style.display = "none";
 		document.getElementById("breaks-box").style.display = "none";
 		document.getElementById("historical-summary-box").style.display = "none";
 		narrativeBox.style.display = "none";
@@ -548,7 +523,7 @@ function renderOpening(eco, opening, openingLines) {
 	if (opening.data_status === "sparse") {
 		engineBox.style.display = "none";
 		engineBox.innerHTML = "";
-		document.getElementById("forecast-stats-box").style.display = "none";
+		document.getElementById("trend-stats-box").style.display = "none";
 		document.getElementById("breaks-box").style.display = "none";
 		renderDescriptiveState(chartEl, opening, "Descriptive Statistics (sparse — insufficient data for modelling)", `Limited data (${opening.months_available ?? 0} months) — results may be unreliable.`);
 		return;
@@ -556,30 +531,25 @@ function renderOpening(eco, opening, openingLines) {
 	if (opening.model_tier === 3) {
 		engineBox.style.display = "none";
 		engineBox.innerHTML = "";
-		document.getElementById("forecast-stats-box").style.display = "none";
+		document.getElementById("trend-stats-box").style.display = "none";
 		document.getElementById("breaks-box").style.display = "none";
 		renderDescriptiveState(chartEl, opening, "Descriptive Statistics (Tier 3 — insufficient data for modelling)", "");
 		return;
 	}
 	const color = ECO_COLORS[(opening.eco_group || eco.charAt(0) || "").toUpperCase()] || THEME.accent || "#57C7FF";
 	const actuals = opening.actuals || [];
-	const forecasts = opening.forecast || [];
-	const qualityLower = String(opening.forecast_quality || "").toLowerCase();
-	const lowForecastQuality = qualityLower === "low";
-	const traces = [{ x: actuals.map((d) => d.month), y: actuals.map((d) => d.win_rate), mode: "lines", name: "Actual", line: { color, width: 2 }, type: "scatter" }];
-	if (forecasts.length) {
-		traces.push({ x: forecasts.map((d) => d.month), y: forecasts.map((d) => d.value), mode: "lines", name: "Forecast", line: { color, width: 1.5, dash: "dash" }, opacity: lowForecastQuality ? 0.46 : 0.95, type: "scatter" });
-		traces.push({ x: forecasts.map((d) => d.month).concat(forecasts.map((d) => d.month).slice().reverse()), y: forecasts.map((d) => d.upper).concat(forecasts.map((d) => d.lower).slice().reverse()), fill: "toself", fillcolor: hexToRgba(color, lowForecastQuality ? 0.07 : 0.12), line: { color: "rgba(0,0,0,0)" }, showlegend: false, name: "95% CI", type: "scatter" });
-	}
-	const olsTrend = computeOlsTrend(actuals);
+	const traces = [{ x: actuals.map((d) => d.month), y: actuals.map((d) => d.win_rate), mode: "lines", name: "Observed win rate", line: { color, width: 2 }, type: "scatter" }];
+	// The line covers the months the published trend was fitted to, so that it cannot contradict its label.
+	const trendMonths = opening.trend_since ? actuals.filter((d) => d.month.slice(0, 7) >= opening.trend_since) : [];
+	const olsTrend = computeOlsTrend(trendMonths);
 	const trendConfidence = String(opening.trend_confidence || "low").toLowerCase();
 	if (olsTrend) {
 		const trendDirection = String(opening.trend_direction || olsTrend.direction || "stable").toLowerCase();
 		const trendColor = trendDirection === "rising" ? "#7BE495" : trendDirection === "falling" ? "#F28DA6" : TEXT_SECONDARY;
-		traces.push({ x: actuals.map((d) => d.month), y: olsTrend.trendY, mode: "lines", name: `Trend (${trendDirection})`, line: { color: trendColor, width: 1.5, dash: "longdash" }, opacity: trendConfidence === "high" ? 0.78 : trendConfidence === "medium" ? 0.55 : 0.30, type: "scatter" });
+		traces.push({ x: trendMonths.map((d) => d.month), y: olsTrend.trendY, mode: "lines", name: `Trend (${trendDirection})`, line: { color: trendColor, width: 1.5, dash: "longdash" }, opacity: trendConfidence === "high" ? 0.78 : trendConfidence === "medium" ? 0.55 : 0.30, type: "scatter" });
 	}
 	const isNarrow = window.matchMedia("(max-width: 760px)").matches;
-	Plotly.newPlot("opening-chart", traces, { xaxis: { title: isNarrow ? "" : "Month", gridcolor: GRID_COLOR, zerolinecolor: GRID_COLOR, tickfont: { color: TEXT_SECONDARY, size: isNarrow ? 10 : 12 }, tickangle: isNarrow ? -35 : 0 }, yaxis: { title: isNarrow ? "" : "Win Rate", gridcolor: GRID_COLOR, zerolinecolor: GRID_COLOR, tickfont: { color: TEXT_SECONDARY, size: isNarrow ? 10 : 12 } }, plot_bgcolor: PANEL_BG, paper_bgcolor: PANEL_BG, font: { family: BODY_FONT, color: TEXT_PRIMARY }, margin: isNarrow ? { t: 36, r: 8, b: 52, l: 40 } : { t: 36, r: 20, b: 52, l: 56 }, legend: { orientation: "h", x: 0, y: 1.0, xanchor: "left", yanchor: "bottom", font: { size: 11, color: TEXT_SECONDARY }, bgcolor: "rgba(0,0,0,0)", borderwidth: 0, itemwidth: 30 } }, { responsive: true, scrollZoom: false, displayModeBar: false });
+	Plotly.newPlot("opening-chart", traces, { xaxis: { title: isNarrow ? "" : "Month", gridcolor: GRID_COLOR, zerolinecolor: GRID_COLOR, tickfont: { color: TEXT_SECONDARY, size: isNarrow ? 10 : 12 }, tickangle: isNarrow ? -35 : 0 }, yaxis: { title: isNarrow ? "" : "White Win Rate", gridcolor: GRID_COLOR, zerolinecolor: GRID_COLOR, tickfont: { color: TEXT_SECONDARY, size: isNarrow ? 10 : 12 } }, plot_bgcolor: PANEL_BG, paper_bgcolor: PANEL_BG, font: { family: BODY_FONT, color: TEXT_PRIMARY }, margin: isNarrow ? { t: 36, r: 8, b: 52, l: 40 } : { t: 36, r: 20, b: 52, l: 56 }, legend: { orientation: "h", x: 0, y: 1.0, xanchor: "left", yanchor: "bottom", font: { size: 11, color: TEXT_SECONDARY }, bgcolor: "rgba(0,0,0,0)", borderwidth: 0, itemwidth: 30 } }, { responsive: true, scrollZoom: false, displayModeBar: false });
 	if (!isCurrent || !ENGINE_NUMBERS.every((field) => Number.isFinite(opening[field]))) {
 		engineBox.style.display = "none";
 		engineBox.innerHTML = "";

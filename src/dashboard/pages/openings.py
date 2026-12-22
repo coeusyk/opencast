@@ -49,23 +49,16 @@ def render_openings_table(
     </div>
   </details>
 
-  <details class="ms-dropdown" id="quality-dropdown" role="group" aria-label="Filter by confidence">
-    <summary class="ms-summary" id="quality-summary"><span class="ms-label">All confidence</span></summary>
-    <div class="ms-panel" role="group">
-      <label class="ms-item"><input type="checkbox" class="ms-cb" data-filter="quality" value="high"> High</label>
-      <label class="ms-item"><input type="checkbox" class="ms-cb" data-filter="quality" value="medium"> Medium</label>
-      <label class="ms-item"><input type="checkbox" class="ms-cb" data-filter="quality" value="low"> Low</label>
-    </div>
-  </details>
-
   <span id="row-count" style="color:{TEXT_SECONDARY};font-size:0.85rem;margin-left:auto;white-space:nowrap;"></span>
 </div>
 
 <div style="margin:0 0 1.25rem 0;padding:0.8rem 1rem;border:1px solid rgba(255,255,255,0.10);border-radius:8px;background:rgba(255,255,255,0.02);font-family:'Satoshi','Inter',sans-serif;">
   <div style="font-size:0.82rem;color:{TEXT_SECONDARY};line-height:1.6;">
-    <strong style="color:{TEXT_PRIMARY};">Tier 1</strong>: at least {tier1_games:,} average monthly games and at least {min_months} months of data (full forecast + engine comparison).<br>
-    <strong style="color:{TEXT_PRIMARY};">Tier 2</strong>: {tier2_games:,}–{tier2_hi:,} average monthly games (trend forecast only).<br>
-    <strong style="color:{TEXT_PRIMARY};">Tier 3</strong>: under {tier2_games:,} average monthly games (descriptive stats only).
+    <strong style="color:{TEXT_PRIMARY};">Tier 1</strong>: at least {tier1_games:,} average monthly games and at least {min_months} months of data (trend + engine comparison).<br>
+    <strong style="color:{TEXT_PRIMARY};">Tier 2</strong>: {tier2_games:,}–{tier2_hi:,} average monthly games (trend only).<br>
+    <strong style="color:{TEXT_PRIMARY};">Tier 3</strong>: under {tier2_games:,} average monthly games (descriptive stats only).<br>
+    <strong style="color:{TEXT_PRIMARY};">Win rate</strong>: White's wins in the opening's last month of data, draws not counted.<br>
+    <strong style="color:{TEXT_PRIMARY};">Engine delta</strong>: White's observed expected score minus a heuristic engine reference. It describes a difference, not how good or how difficult an opening is.
   </div>
 </div>
 
@@ -78,8 +71,6 @@ def render_openings_table(
       <th class="sortable" data-col="name"     style="cursor:pointer;white-space:nowrap;">Name <span class="sort-icon"></span></th>
       <th class="sortable" data-col="tier"     style="cursor:pointer;white-space:nowrap;">Tier <span class="sort-icon"></span></th>
       <th class="sortable" data-col="win_rate" style="cursor:pointer;white-space:nowrap;">Win Rate (last) <span class="sort-icon"></span></th>
-      <th class="sortable" data-col="has_fc"   style="cursor:pointer;white-space:nowrap;">Forecast <span class="sort-icon"></span></th>
-      <th class="sortable" data-col="quality"  style="cursor:pointer;white-space:nowrap;">Confidence <span class="sort-icon"></span></th>
       <th class="sortable" data-col="delta"    style="cursor:pointer;white-space:nowrap;">Engine Delta <span class="sort-icon"></span></th>
       <th>Detail</th>
     </tr>
@@ -110,10 +101,6 @@ def render_openings_table(
 .tier-badge-1 {{ background:rgba(74,158,255,0.18);color:#4a9eff; }}
 .tier-badge-2 {{ background:rgba(169,117,255,0.18);color:#a975ff; }}
 .tier-badge-3 {{ background:rgba(139,139,143,0.2);color:{TEXT_SECONDARY}; }}
-.quality-badge {{ display:inline-block;padding:0.15em 0.55em;border-radius:4px;font-size:0.72rem;font-weight:600;letter-spacing:0.03em;text-transform:capitalize; }}
-.quality-badge-high {{ background:rgba(123,228,149,0.18);color:#7BE495; }}
-.quality-badge-medium {{ background:rgba(246,193,119,0.18);color:#F6C177; }}
-.quality-badge-low {{ background:rgba(242,141,166,0.18);color:#F28DA6; }}
 /* Multi-select dropdowns */
 .ms-dropdown {{
   position:relative;
@@ -227,7 +214,6 @@ def render_openings_table(
   const TEXT_SECONDARY = "{TEXT_SECONDARY}";
   const TEXT_PRIMARY   = "{TEXT_PRIMARY}";
   const ACCENT         = "{ACCENT}";
-  const QUALITY_ORDER  = {{ "high": 3, "medium": 2, "low": 1 }};
 
   let openingsData = {{}};
   try {{
@@ -249,13 +235,11 @@ def render_openings_table(
       group: (eco[0] || "").toUpperCase(),
       tier: d.model_tier != null ? d.model_tier : 99,
       win_rate: lastActual,
-      has_fc: (d.forecast || []).length > 0,
-      quality: String(d.forecast_quality || "").toLowerCase(),
       delta: d.delta != null ? d.delta : null,
     }};
   }});
   const total = allRows.length;
-  const state = {{ q: "", groups: [], tiers: [], qualities: [], sortCol: "eco", asc: true }};
+  const state = {{ q: "", groups: [], tiers: [], sortCol: "eco", asc: true }};
 
   function readHash() {{
     const h = window.location.hash.slice(1);
@@ -265,7 +249,6 @@ def render_openings_table(
       if (p.has("q")) state.q = p.get("q");
       if (p.has("groups")) state.groups = p.get("groups").split(",").filter(Boolean);
       if (p.has("tiers")) state.tiers = p.get("tiers").split(",").filter(Boolean);
-      if (p.has("qualities")) state.qualities = p.get("qualities").split(",").filter(Boolean);
       const col = p.get("sort");
       if ([...document.querySelectorAll(".sortable")].some(th => th.dataset.col === col)) state.sortCol = col;
       if (p.has("asc")) state.asc = p.get("asc") !== "0";
@@ -276,7 +259,6 @@ def render_openings_table(
     if (state.q) p.set("q", state.q);
     if (state.groups.length) p.set("groups", state.groups.join(","));
     if (state.tiers.length) p.set("tiers", state.tiers.join(","));
-    if (state.qualities.length) p.set("qualities", state.qualities.join(","));
     p.set("sort", state.sortCol);
     p.set("asc", state.asc ? "1" : "0");
     history.replaceState(null, "", "#" + p.toString());
@@ -341,31 +323,23 @@ def render_openings_table(
 
   initDropdown("group-dropdown", "group", "groups", "All classes");
   initDropdown("tier-dropdown", "tier", "tiers", "All tiers");
-  initDropdown("quality-dropdown", "quality", "qualities", "All confidence");
 
   function applyFilters() {{
     const q = state.q.toLowerCase();
     let visible = allRows.filter((r) => {{
       if (state.groups.length && !state.groups.includes(r.group)) return false;
       if (state.tiers.length && !state.tiers.includes(String(r.tier))) return false;
-      if (state.qualities.length && !state.qualities.includes(r.quality)) return false;
       if (q && !r.eco.toLowerCase().includes(q) && !r.name.toLowerCase().includes(q)) return false;
       return true;
     }});
     visible.sort((a, b) => {{
-      let av, bv;
-      if (state.sortCol === "quality") {{
-        av = QUALITY_ORDER[a.quality] || 0;
-        bv = QUALITY_ORDER[b.quality] || 0;
-      }} else {{
-        av = a[state.sortCol];
-        bv = b[state.sortCol];
-        if (av == null && bv == null) return 0;
-        if (av == null) return 1;
-        if (bv == null) return -1;
-        if (typeof av === "string") av = av.toLowerCase();
-        if (typeof bv === "string") bv = bv.toLowerCase();
-      }}
+      let av = a[state.sortCol];
+      let bv = b[state.sortCol];
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      if (typeof av === "string") av = av.toLowerCase();
+      if (typeof bv === "string") bv = bv.toLowerCase();
       if (av < bv) return state.asc ? -1 : 1;
       if (av > bv) return state.asc ? 1 : -1;
       return 0;
@@ -385,7 +359,7 @@ def render_openings_table(
     if (v == null) return TEXT_SECONDARY;
     return v > 0.005 ? "#7BE495" : v < -0.005 ? "#F28DA6" : TEXT_SECONDARY;
   }}
-  const TIER_TOOLTIP = "T1: >={tier1_games} avg monthly games + >={min_months} months -> model-selected forecast + engine evaluation\\nT2: {tier2_games}-{tier2_hi} avg monthly games -> model-selected trend, no engine delta\\nT3: <{tier2_games} avg monthly games -> descriptive stats only";
+  const TIER_TOOLTIP = "T1: >={tier1_games} avg monthly games + >={min_months} months -> trend + engine comparison\\nT2: {tier2_games}-{tier2_hi} avg monthly games -> trend, no engine comparison\\nT3: <{tier2_games} avg monthly games -> descriptive stats only";
   /* Rows are built as DOM nodes: URL state and opening names must never be parsed as HTML or script. */
   function el(tag, content, style, attrs) {{
     const node = document.createElement(tag);
@@ -396,10 +370,6 @@ def render_openings_table(
   }}
   function tierBadge(t) {{
     return el("span", "T" + t, null, {{ className: "tier-badge tier-badge-" + t, title: TIER_TOOLTIP }});
-  }}
-  function qualityBadge(q, tier) {{
-    if (!q || tier === 3) return el("span", "—", {{ color: TEXT_SECONDARY }});
-    return el("span", q, null, {{ className: "quality-badge quality-badge-" + q }});
   }}
   function renderRows(rows) {{
     const backState = window.location.hash.slice(1);
@@ -415,8 +385,6 @@ def render_openings_table(
         el("td", r.name),
         el("td", tierBadge(r.tier), center),
         el("td", fmtPct(r.win_rate), {{ textAlign: "right" }}),
-        el("td", r.has_fc ? "Yes" : el("span", "No", {{ color: TEXT_SECONDARY }}), center),
-        el("td", qualityBadge(r.quality, r.tier), center),
         el("td", fmtDelta(r.delta), {{ textAlign: "right", color: deltaColor(r.delta) }}),
         el("td", el("a", "Details", {{ color: ACCENT, textDecoration: "none" }}, {{ href }}), center),
       );

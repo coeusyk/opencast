@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from .data_quality import recency, recency_text
+from .data_quality import coverage_text, recency
 from .expected_score import SCHEMA_VERSION, read_engine_delta
 from .month_window import month_index
 
@@ -61,11 +61,10 @@ def _build_findings_json(
             f"reference, and {top_neg['opening_name']} ({top_neg['eco']}) the one furthest below it."
         ),
         "panels": {
-            "forecast": {
+            "trends": {
                 "insight": (
-                    f"Observed win rates show mixed momentum across openings, with {len(rising)} rising and "
-                    f"{len(falling)} falling trends. Forecasts are best read "
-                    "alongside uncertainty bands to separate stable trends from short-term noise."
+                    f"Few clear trends. Of {len(directions)} openings with a monthly series, {len(rising)} were rising "
+                    f"and {len(falling)} falling over their last months, and the others showed no clear trend."
                 ),
                 "highlight_ecos": list(dict.fromkeys(highlight_ecos))[:4],
             },
@@ -227,7 +226,8 @@ def run_report() -> None:
     if steep_eco:
         summary += (
             f" The steepest win-rate trend in the observed months belongs to "
-            f"**{steep_name + ' ' if steep_name and steep_name != steep_eco else ''}({steep_eco})**, which is {steep_dir}."
+            f"**{steep_name + ' ' if steep_name and steep_name != steep_eco else ''}({steep_eco})**, which was {steep_dir}. "
+            f"Trends describe the observed months only."
         )
 
     # ── Per-opening findings ─────────────────────────────────────────────────
@@ -241,7 +241,7 @@ def run_report() -> None:
         "",
         f"*Generated: {now.strftime('%Y-%m-%d %H:%M UTC')}*",
         "",
-        f"*{recency_text(data_recency)}*",
+        f"*{coverage_text()}*",
         "",
         "---",
         "",

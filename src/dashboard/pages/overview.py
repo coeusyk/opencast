@@ -6,7 +6,7 @@ import pandas as pd
 from ..charts import _build_panel1_figure, _build_panel2_figure, _build_panel3_figure
 from ...month_window import monthly
 from ..data_access import CATALOG_CSV
-from ..shell import _nav_html, _page_shell
+from ..shell import PLOTLY_SCRIPT, _nav_html, _page_shell
 
 
 def _esc(value: object) -> str:
@@ -14,7 +14,7 @@ def _esc(value: object) -> str:
 
 
 def render_overview(
-    forecasts: pd.DataFrame,
+    history: pd.DataFrame,
     engine_df: pd.DataFrame,
     findings_json: dict | None,
   trend_signals: dict | None = None,
@@ -24,16 +24,10 @@ def render_overview(
 ) -> str:
     """Render data/output/dashboard/index.html."""
     n_openings = int(engine_df["eco"].nunique()) if not engine_df.empty else 0
-    actuals_only = forecasts[forecasts["is_forecast"] == False] if not forecasts.empty else pd.DataFrame()
-    fc_only = forecasts[forecasts["is_forecast"] == True] if not forecasts.empty else pd.DataFrame()
-    n_months = int(actuals_only["month"].nunique()) if not actuals_only.empty else 0
-    high_conf_openings = 0
-    if not fc_only.empty and "forecast_quality" in fc_only.columns and "eco" in fc_only.columns:
-        eco_quality = fc_only.dropna(subset=["eco"]).groupby("eco", as_index=False)["forecast_quality"].first()
-        high_conf_openings = int(eco_quality["forecast_quality"].astype(str).str.lower().eq("high").sum())
+    n_months = int(history["month"].nunique()) if not history.empty else 0
 
     panels = (findings_json or {}).get("panels", {})
-    fc_insight = panels.get("forecast", {}).get("insight", "")
+    trend_insight = panels.get("trends", {}).get("insight", "")
     ed_insight = panels.get("engine_delta", {}).get("insight", "")
     hm_insight = panels.get("heatmap", {}).get("insight", "")
 
@@ -70,7 +64,7 @@ def render_overview(
 
         return title, body
 
-    fc_title, fc_body = _split_insight(str(fc_insight), "Win Rate Trends")
+    trend_title, trend_body = _split_insight(str(trend_insight), "Win Rate Trends")
     ed_title, ed_body = _split_insight(str(ed_insight), "Engine vs Human Gap")
     hm_title, hm_body = _split_insight(str(hm_insight), "ECO Family Patterns")
 
@@ -114,7 +108,7 @@ def render_overview(
 
     steep_eco = "—"
     steep_name = "—"
-    steep_fc_delta: float | None = None
+    steep_slope: float | None = None
     ma3_eco = "—"
     ma3_name = "—"
     ma3_delta: float | None = None
@@ -145,14 +139,14 @@ def render_overview(
           strongest_signal = signal
       if strongest_eco and strongest_signal is not None:
         steep_eco = strongest_eco
-        steep_fc_delta = float(getattr(strongest_signal, "slope_per_month", 0.0))
-        names = forecasts[forecasts["eco"] == steep_eco]["opening_name"]
+        steep_slope = float(getattr(strongest_signal, "slope_per_month", 0.0))
+        names = history[history["eco"] == steep_eco]["opening_name"]
         steep_name = _resolve_name(steep_eco, str(names.iloc[0]).strip() if not names.empty else "")
-    elif not forecasts.empty:
+    elif not history.empty:
       try:
         from ...report import _full_series_ols
 
-        ols_results = _full_series_ols(forecasts)
+        ols_results = _full_series_ols(history)
         for row in ols_results:
           trend_direction = str(row[1] if len(row) > 1 else "stable").lower()
           if trend_direction in trend_counts:
@@ -160,14 +154,14 @@ def render_overview(
         if ols_results:
           steep = max(ols_results, key=lambda row: abs(float(row[2])))
           steep_eco = str(steep[0])
-          steep_fc_delta = float(steep[2])
-          names = forecasts[forecasts["eco"] == steep_eco]["opening_name"]
+          steep_slope = float(steep[2])
+          names = history[history["eco"] == steep_eco]["opening_name"]
           steep_name = _resolve_name(steep_eco, str(names.iloc[0]).strip() if not names.empty else "")
       except Exception:
         pass
 
-    if not actuals_only.empty and {"eco", "month", "actual"}.issubset(actuals_only.columns):
-      ma3_scan = actuals_only[["eco", "month", "actual"]].copy()
+    if not history.empty:
+      ma3_scan = history[["eco", "month", "actual"]].copy()
       ma3_scan["month"] = pd.to_datetime(ma3_scan["month"], errors="coerce")
       ma3_scan["actual"] = pd.to_numeric(ma3_scan["actual"], errors="coerce")
       ma3_scan = ma3_scan.dropna(subset=["month", "actual"])
@@ -182,27 +176,24 @@ def render_overview(
             rising_candidates.append((str(eco), delta_ma3))
       if rising_candidates:
         ma3_eco, ma3_delta = max(rising_candidates, key=lambda item: item[1])
-        names = forecasts[forecasts["eco"] == ma3_eco]["opening_name"]
+        names = history[history["eco"] == ma3_eco]["opening_name"]
         ma3_name = _resolve_name(ma3_eco, str(names.iloc[0]).strip() if not names.empty else "")
 
     abs_delta_text = f"{abs_delta_val * 100:+.2f} pp vs engine reference"
     abs_delta_class = "positive" if abs_delta_val > 0.005 else "negative" if abs_delta_val < -0.005 else "neutral"
-    steep_delta_text = f"{steep_fc_delta * 100:+.4f} pp/month" if steep_fc_delta is not None else "—"
-    steep_delta_class = "positive" if (steep_fc_delta or 0) > 0 else "negative" if (steep_fc_delta or 0) < 0 else "neutral"
-    ma3_text = f"{ma3_delta * 100:+.2f} pp (last 3M)" if ma3_delta is not None else "—"
+    steep_delta_text = f"{steep_slope * 100:+.4f} pp/month" if steep_slope is not None else "—"
+    steep_delta_class = "positive" if (steep_slope or 0) > 0 else "negative" if (steep_slope or 0) < 0 else "neutral"
+    ma3_text = f"{ma3_delta * 100:+.2f} pp" if ma3_delta is not None else "—"
 
-    fig1 = _build_panel1_figure(forecasts, engine_df)
-    fig1.update_layout(height=400, margin=dict(l=40, r=20, t=50, b=90))
-    _plotly_cfg = {"scrollZoom": False, "displayModeBar": False}
-    fig1_html = fig1.to_html(full_html=False, include_plotlyjs="cdn", config=_plotly_cfg)
+    # Fixed ids, so that the same data gives the same file.
+    def _chart(fig, div_id: str, bottom: int) -> str:
+        fig.update_layout(height=400, margin=dict(l=40, r=20, t=50, b=bottom))
+        return fig.to_html(full_html=False, include_plotlyjs=False, div_id=div_id,
+                           config={"scrollZoom": False, "displayModeBar": False})
 
-    fig2 = _build_panel2_figure(engine_df)
-    fig2.update_layout(height=400, margin=dict(l=40, r=20, t=50, b=90))
-    fig2_html = fig2.to_html(full_html=False, include_plotlyjs=False, config=_plotly_cfg)
-
-    fig3 = _build_panel3_figure(engine_df)
-    fig3.update_layout(height=400, margin=dict(l=40, r=20, t=50, b=50))
-    fig3_html = fig3.to_html(full_html=False, include_plotlyjs=False, config=_plotly_cfg)
+    fig1_html = _chart(_build_panel1_figure(history, engine_df), "overview-win-rates", 90)
+    fig2_html = _chart(_build_panel2_figure(engine_df), "overview-engine-comparison", 90)
+    fig3_html = _chart(_build_panel3_figure(engine_df), "overview-family-scores", 50)
 
     overview_css = """<style>
 :root {
@@ -460,17 +451,16 @@ body { font-family: 'Satoshi', 'Inter', sans-serif !important; }
     hero_html = (
         '<section class="hero">'
         '<div class="hero-copy">'
-        '<p class="hero-eyebrow">Monthly chess opening intelligence</p>'
-        '<h1 class="hero-headline">Track where '
+        '<p class="hero-eyebrow">Historical chess opening data</p>'
+        '<h1 class="hero-headline">Where '
         '<span class="hero-word-theory">engine evaluation</span>'
-        ' and <span class="hero-word-practical">human results</span> diverge.</h1>'
-        '<p class="hero-body">OpenCast analyzes monthly Lichess opening data, forecasts '
-        'win-rate movement, and shows where human scores sit above or below an '
-        'engine-derived reference.</p>'
+        ' and <span class="hero-word-practical">human results</span> diverged.</h1>'
+        '<p class="hero-body">OpenCast is a record of monthly Lichess opening results. It shows how win rates '
+        'moved, and where human scores sat above or below an engine-derived reference. '
+        'It describes past games and does not rate openings.</p>'
         '<div class="hero-stats">'
-        f'<div class="stat-pill" data-count="{n_openings}" data-suffix=" openings tracked">{n_openings} openings tracked</div>'
+        f'<div class="stat-pill" data-count="{n_openings}" data-suffix=" openings with an engine comparison">{n_openings} openings with an engine comparison</div>'
         f'<div class="stat-pill" data-count="{n_months}" data-suffix=" months of data">{n_months} months of data</div>'
-        f'<div class="stat-pill" data-count="{high_conf_openings}" data-suffix=" high-confidence forecasts">{high_conf_openings} high-confidence forecasts</div>'
         f'<div class="stat-pill">Analysis up to: {_esc(recency["latest_accepted_month"] or "unknown")}</div>'
         f'<div class="stat-pill">Latest observed month: {_esc(recency["latest_observed_month"] or "unknown")} '
         f'({_esc((recency["data_completeness"] or "unverified").replace("_", " "))})</div>'
@@ -490,8 +480,10 @@ body { font-family: 'Satoshi', 'Inter', sans-serif !important; }
         '</div>'
         '<div class="hero-visual">'
         + _proof_card("Largest gap to engine reference",abs_delta_eco, abs_delta_name, abs_delta_class, abs_delta_text, abs_delta_extra)
-        + _proof_card("Largest absolute forecast slope", steep_eco, steep_name, steep_delta_class, steep_delta_text, "OLS trend slope")
-        + _proof_card("Fastest rising by 3-month MA", ma3_eco, ma3_name, "positive", ma3_text, "Latest 3M moving-average acceleration")
+        + _proof_card("Steepest fitted trend", steep_eco, steep_name, steep_delta_class, steep_delta_text,
+                      "Straight line through its last months, not a prediction")
+        + _proof_card("Largest rise of the 3-month average", ma3_eco, ma3_name, "positive", ma3_text,
+                      "Change in its last month of data")
         + '</div>'
         '</section>'
     )
@@ -510,7 +502,11 @@ body { font-family: 'Satoshi', 'Inter', sans-serif !important; }
             '</section>'
         )
 
-    fc_body_text = str(fc_body or fc_insight or "Recent forecast signal is limited; monitor upcoming months for clearer direction.")
+    trend_body_text = str(trend_body or trend_insight or "Observed monthly win rates.")
+    trend_body_text += (
+      " The chart shows the opening with the largest gap to the engine reference in each ECO family."
+      " Much of the movement from month to month is sampling noise."
+    )
     ed_body_text = str(ed_body or ed_insight or "Human expected score is compared with an engine-derived reference score.")
     # The curve's limits are stated here, next to the chart, whoever wrote the insight above.
     ed_body_text += (
@@ -523,10 +519,10 @@ body { font-family: 'Satoshi', 'Inter', sans-serif !important; }
 
     body = (
         hero_html
-        + _section("Win Rate Forecasts", fc_title, fc_body_text, fig1_html)
+        + _section("Observed Win Rates", trend_title, trend_body_text, fig1_html)
         + _section("Engine Delta", ed_title, ed_body_text, fig2_html, reverse=True)
         + _section("ECO Family Expected Scores", hm_title, hm_body_text, fig3_html)
         + '<p class="browse-link"><a href="openings.html">→ Browse all openings</a></p>'
     )
 
-    return _page_shell("Overview", _nav_html("index.html"), body, head_extras=overview_css)
+    return _page_shell("Overview", _nav_html("index.html"), body, head_extras=PLOTLY_SCRIPT + overview_css)

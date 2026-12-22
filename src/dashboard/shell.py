@@ -1,3 +1,12 @@
+import html as _html
+
+from ..data_quality import coverage_text
+
+# Vendored, so that the charts need no other server. The basic build has the line, scatter and bar charts used here.
+PLOTLY_SCRIPT = '<script src="assets/plotly-basic-2.35.2.min.js" charset="utf-8"></script>'
+REPOSITORY_URL = "https://github.com/coeusyk/opencast"
+
+
 def _nav_html(current: str) -> str:
     pages = [
         ("index.html", "Overview"),
@@ -99,6 +108,12 @@ def _page_shell(title: str, nav_fragment: str, body: str, head_extras: str = "",
 }
 .nav-link:hover, .nav-link.active { color: var(--text-primary); }
 .plotly-graph-div { touch-action: pan-y; }
+.frozen-note {
+  margin: 0; padding: 0.55rem 1rem;
+  background: var(--surface-2); border-bottom: 1px solid var(--border-strong);
+  color: var(--text-secondary); font-size: 0.8125rem; line-height: 1.5; text-align: center;
+}
+.frozen-note a { color: var(--text-primary); }
 
 @media (max-width: 760px) {
   .nav-inner {
@@ -150,6 +165,7 @@ def _page_shell(title: str, nav_fragment: str, body: str, head_extras: str = "",
 </head>
 <body>
 {nav_fragment}
+<p class="frozen-note" role="note">{_html.escape(coverage_text())} <a href="{REPOSITORY_URL}#readme">Method and limits</a></p>
 <main><div class="page-content">
 {body}
 </div></main>

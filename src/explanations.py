@@ -35,15 +35,6 @@ def _trend(r: dict) -> str:
             f"A straight line explains {r['trend_r_squared'] * 100:.0f}% of its variation.")
 
 
-def _forecast(r: dict) -> str | None:
-    point = r["forecast"][-1] if r["forecast"] else None
-    if not point or None in (point["value"], point["lower"], point["upper"]):
-        return None
-    text = (f"The forecast win rate for {_month(point['month'])} is {_pct(point['value'])}, "
-            f"with a 95% range from {_pct(point['lower'])} to {_pct(point['upper'])}")
-    return f"{text} and {r['forecast_quality']} confidence." if r.get("forecast_quality") else f"{text}."
-
-
 def _engine(r: dict) -> str | None:
     if r.get("delta") is None or r.get("engine_reference_score") is None:
         return None
@@ -70,6 +61,6 @@ def explain(record: dict) -> str:
             return "No usable game data is stored for this opening, so nothing can be said about its results."
         return (f"White's monthly win rate averaged {_pct(record['mean_win_rate'])} in 2000-rated Lichess blitz, "
                 f"over {months} months up to {_month(record['last_month'])}. "
-                "That is too little data for a trend, a forecast or an engine comparison.")
-    parts = [_results(record), _trend(record), _forecast(record), _engine(record), _left_out(record)]
+                "That is too little data for a trend or an engine comparison.")
+    parts = [_results(record), _trend(record), _engine(record), _left_out(record)]
     return " ".join(part for part in parts if part)

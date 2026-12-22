@@ -9,7 +9,7 @@ import yaml
 from jsonschema import Draft202012Validator
 
 from src.dashboard import data_access
-from src.dashboard.charts import _build_panel2_figure, _build_panel3_figure
+from src.dashboard.charts import _build_compare_families_figure, _build_panel2_figure, _build_panel3_figure
 from src.dashboard.data_access import _serialize_openings_data
 from src.dashboard.pages.engine import render_engine
 from src.dashboard.pages.families import render_families
@@ -30,15 +30,10 @@ CATALOG = pd.DataFrame([
     {"eco": "B20", "name": "Sicilian Defense", "model_tier": 1, "data_status": "ok"},
     {"eco": "B99", "name": "Rare Sicilian", "model_tier": 3, "data_status": "missing"},
 ])
-FORECASTS = pd.DataFrame([
-    {"eco": "B20", "opening_name": "Sicilian Defense", "month": f"2026-0{m}-01", "actual": 0.48, "forecast": None,
-     "lower_ci": None, "upper_ci": None, "is_forecast": False, "structural_break": False, "model_tier": 1,
-     "forecast_quality": None, "model_name": None}
+HISTORY = pd.DataFrame([
+    {"eco": "B20", "opening_name": "Sicilian Defense", "month": f"2026-0{m}-01", "actual": 0.48,
+     "is_forecast": False, "structural_break": False, "model_tier": 1}
     for m in range(1, 6)
-] + [
-    {"eco": "B20", "opening_name": "Sicilian Defense", "month": "2026-06-01", "actual": None, "forecast": 0.48,
-     "lower_ci": 0.47, "upper_ci": 0.49, "is_forecast": True, "structural_break": False, "model_tier": 1,
-     "forecast_quality": "high", "model_name": "mean"},
 ])
 
 
@@ -47,15 +42,15 @@ OBSERVED = pd.DataFrame({"month": ["2026-05", "2026-06", "2026-07"], "total": [9
 
 
 def _serialize(**kwargs):
-    return _serialize_openings_data(FORECASTS, ENGINE, CATALOG, **kwargs)
+    return _serialize_openings_data(HISTORY, ENGINE, CATALOG, **kwargs)
 
 
 def _pages():
     data = _serialize()
     return {
-        "overview": render_overview(FORECASTS, ENGINE, None, openings_data=data, recency=recency(OBSERVED, STATUS)),
+        "overview": render_overview(HISTORY, ENGINE, None, openings_data=data, recency=recency(OBSERVED, STATUS)),
         "engine": render_engine(data),
-        "families": render_families(FORECASTS, engine_df=ENGINE, catalog=CATALOG, openings_data=data),
+        "families": render_families(HISTORY, engine_df=ENGINE, catalog=CATALOG, openings_data=data),
     }
 
 
@@ -69,6 +64,13 @@ def test_charts_plot_human_expected_score():
     points = [t for t in _build_panel2_figure(ENGINE).data if "markers" in t.mode]
     assert [y for t in points for y in t.y] == [0.51]
     assert list(_build_panel3_figure(ENGINE).data[0].y) == [0.51]
+
+
+def test_family_comparison_shows_the_configured_number_of_months():
+    months = [f"{y}-{m:02d}" for y in (2023, 2024, 2025) for m in range(1, 13)]
+    data = {f"{family}00": {"eco_group": family, "actuals": [{"month": m, "win_rate": 0.5} for m in months]} for family in "ABCDE"}
+    for trace in _build_compare_families_figure(data).data:
+        assert [x.strftime("%Y-%m") for x in trace.x] == months[-24:]
 
 
 def test_opening_records_match_the_spec():
@@ -109,7 +111,7 @@ def test_engine_csv_from_another_schema_version_is_rejected(tmp_path):
 
 
 def test_records_carry_the_text_explained_from_them():
-    signals = _forecast_directions(FORECASTS)[1]
+    signals = _forecast_directions(HISTORY)[1]
     data = _serialize(trend_signals=signals, recency={"B20": recency(OBSERVED, STATUS)})
     assert data["B20"]["trend_since"] == "2026-01"
     assert "between January 2026 and May 2026" in data["B20"]["narrative"]
@@ -148,13 +150,26 @@ def test_latest_observed_month_is_not_presented_as_complete():
     assert "Last updated" not in html
 
 
+def test_the_site_reads_only_the_observed_part_of_the_forecast_file(tmp_path, monkeypatch):
+    rows = [("2026-05", 0.48, None, False), ("2026-06", None, 0.61, True)]
+    pd.DataFrame([{"eco": "B20", "opening_name": "Sicilian Defense", "month": m, "actual": a, "forecast": f, "lower_ci": f,
+                   "upper_ci": f, "is_forecast": p, "structural_break": False, "model_tier": 1, "forecast_quality": "high",
+                   "model_name": "mean"} for m, a, f, p in rows]).to_csv(tmp_path / "forecasts.csv", index=False)
+    monkeypatch.setattr(data_access, "FORECASTS_CSV", str(tmp_path / "forecasts.csv"))
+    history = data_access._read_history()
+    assert list(history["month"]) == ["2026-05"]
+    assert not {"forecast", "lower_ci", "upper_ci", "forecast_quality", "model_name"} & set(history.columns)
+
+
 def test_openings_without_data_are_not_counted_as_stable():
-    assert "1 stable" in _pages()["overview"]  # B20, not B99
+    pages = _pages()
+    assert "1 stable" in pages["overview"]  # B20, not B99
+    assert 'title="1 stable"' in pages["families"]
 
 
 @pytest.mark.parametrize("claim", [
     "outperform", "underperform", "overperform", "misplayed", "theory-heavy", "Theory-dependent",
-    "practical play", "win probability", "Engine Advantage",
+    "practical play", "win probability", "Engine Advantage", "regime change", "widespread human play", "driving the trend",
 ])
 def test_pages_do_not_make_unsupported_claims(claim):
     for name, html in _pages().items():

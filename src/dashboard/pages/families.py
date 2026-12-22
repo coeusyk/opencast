@@ -4,7 +4,6 @@ from urllib.parse import quote
 import pandas as pd
 
 from ..charts import (
-    PLOTLY_CDN_SCRIPT,
     _PLOTLY_CFG,
     _build_compare_families_figure,
     _build_sparkline_figure,
@@ -12,7 +11,7 @@ from ..charts import (
 )
 from ..data_access import _config_float
 from ..tokens import TEXT_PRIMARY, TEXT_SECONDARY
-from ..shell import _nav_html, _page_shell
+from ..shell import PLOTLY_SCRIPT, _nav_html, _page_shell
 
 # Issue spec colours (distinct from tokens.py Plotly palette — do not merge)
 FAMILY_COLORS: dict[str, str] = {
@@ -33,7 +32,7 @@ CLASSIFICATION_LABELS: dict[str, str] = {
 
 # ---------------------------------------------------------------------------
 # Client-side JS — sparkline toggle + compare trace visibility (Plotly).
-# Compare + sparklines use Plotly; Plotly CDN loaded by compare chart.
+# Compare + sparklines use Plotly, loaded in the page head.
 # ---------------------------------------------------------------------------
 _FAMILIES_JS = r"""
 (function() {
@@ -210,31 +209,11 @@ def _fmt_engine_gap(avg_delta: float | None) -> str:
     return f'<span class="fc-engine-chip {cls}" title="{_esc(tip)}">{_esc(val)}</span>'
 
 
-def _forecast_confidence_chips(counts: dict[str, int]) -> str:
-    chips = []
-    for key, display, css in (
-        ("high",   "high", "fc-conf-high"),
-        ("medium", "med",  "fc-conf-med"),
-        ("low",    "low",  "fc-conf-low"),
-    ):
-        n = counts.get(key, 0)
-        if n > 0:
-            chips.append(
-                f'<span class="fc-conf-chip {css}">'
-                f'<span class="fc-conf-label">{display}</span>'
-                f'<span class="fc-conf-num">{n}</span>'
-                f'</span>'
-            )
-    if not chips:
-        return '<span style="color:var(--text-faint)">—</span>'
-    return '<div class="fc-conf-chips">' + "".join(chips) + "</div>"
-
-
 def _regime_changes_chip(count: int) -> str:
-    tip = "Win-rate regime shifts detected. Often correspond to new engine-recommended lines entering human play."
+    tip = "Openings where a Chow scan found a change in the win-rate line. It also flags about one in nine series without any change, and shows no cause."
     return (
         f'<div class="fc-regime-row">'
-        f'<p class="fc-row-label">REGIME CHANGES</p>'
+        f'<p class="fc-row-label">POSSIBLE BREAKS</p>'
         f'<span class="fc-regime-chip" title="{_esc(tip)}">{count} detected</span>'
         f"</div>"
     )
@@ -284,13 +263,6 @@ def _family_card(item: dict, sparkline_html: str = "") -> str:
         f"</div>"
     )
 
-    confidence_row = (
-        f'<div class="fc-confidence-row">'
-        f'<p class="fc-row-label">FORECAST CONFIDENCE</p>'
-        f'{_forecast_confidence_chips(item.get("forecast_quality_counts", {}))}'
-        f"</div>"
-    )
-
     regime_html = ""
     if item.get("regime_changes", 0) > 0:
         regime_html = _regime_changes_chip(item["regime_changes"])
@@ -314,7 +286,7 @@ def _family_card(item: dict, sparkline_html: str = "") -> str:
 
     outlier_row = (
         f'<div class="fc-outlier-row">'
-        f'<p class="fc-row-label">TOP OUTLIER</p>'
+        f'<p class="fc-row-label">LARGEST GAP</p>'
         f'{outlier_html}'
         f"</div>"
     )
@@ -330,7 +302,7 @@ def _family_card(item: dict, sparkline_html: str = "") -> str:
     return (
         f'<div class="family-card" style="--fam-color:{color}">'
         f'{header}{accent_bar}{wr_row}{trends_row}'
-        f'{engine_row}{confidence_row}{regime_html}{outlier_row}'
+        f'{engine_row}{regime_html}{outlier_row}'
         f'{sparkline}'
         f"</div>"
     )
@@ -341,13 +313,13 @@ def _family_card(item: dict, sparkline_html: str = "") -> str:
 # ---------------------------------------------------------------------------
 
 def render_families(
-    forecasts: pd.DataFrame,
+    history: pd.DataFrame,
     engine_df: pd.DataFrame | None = None,
     catalog: pd.DataFrame | None = None,
     openings_data: dict | None = None,
 ) -> str:
     """Render data/output/dashboard/families.html."""
-    actuals = forecasts[forecasts["is_forecast"] == False].copy()
+    actuals = history.copy()
     if not actuals.empty:
         actuals["eco_group"] = actuals["eco"].astype(str).str[0]
     else:
@@ -388,19 +360,15 @@ def render_families(
                 tier_counts[t] = int((tiers == t).sum())
 
         trend_counts = {"rising": 0, "stable": 0, "falling": 0}
-        fq_counts    = {"high": 0, "medium": 0, "low": 0}
         regime_total = 0
         family_deltas: list[float] = []
 
         for eco, opening in openings_data.items():
-            if not str(eco).startswith(group):
-                continue
+            if not str(eco).startswith(group) or not opening.get("actuals"):
+                continue  # no data is not a stable trend
             direction = str(opening.get("trend_direction", "stable")).lower()
             if direction in trend_counts:
                 trend_counts[direction] += 1
-            fq = str(opening.get("forecast_quality", "") or "").lower()
-            if fq in fq_counts:
-                fq_counts[fq] += 1
             breaks = opening.get("structural_breaks", [])
             regime_total += len(breaks) if isinstance(breaks, list) else 0
             d = opening.get("delta")
@@ -442,7 +410,6 @@ def render_families(
             "top_name":               top_name,
             "top_delta":              top_delta,
             "avg_delta":              avg_delta,
-            "forecast_quality_counts": fq_counts,
             "regime_changes":         regime_total,
         })
 
@@ -707,7 +674,7 @@ def render_families(
 .fc-row-label {{ font-family: var(--font-brand); font-size: 0.6rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-faint); margin: 0 0 0.3rem; }}
 
 /* Section rows inside cards */
-.fc-trends-row, .fc-engine-row, .fc-confidence-row, .fc-regime-row, .fc-outlier-row {{
+.fc-trends-row, .fc-engine-row, .fc-regime-row, .fc-outlier-row {{
   padding: 0.6875rem 1rem;
   border-bottom: 1px solid var(--border);
 }}
@@ -722,20 +689,7 @@ def render_families(
 .fc-engine-chip-neg {{ color: #F28DA6; background: rgba(242,141,166,0.12); }}
 .fc-engine-chip-flat {{ color: var(--text-secondary); background: rgba(135,142,158,0.09); }}
 
-/* Forecast confidence */
-.fc-conf-chips  {{ display: flex; gap: 0.35rem; flex-wrap: wrap; }}
-.fc-conf-chip   {{ display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.12rem 0.44rem; border-radius: 999px; font-size: 0.6875rem; font-family: var(--font-brand); }}
-.fc-conf-label  {{ font-weight: 500; }}
-.fc-conf-num    {{ color: var(--text-primary); font-weight: 700; }}
-.fc-conf-high   {{ background: rgba(123,228,149,0.12); }}
-.fc-conf-high .fc-conf-label {{ color: #7BE495; }}
-.fc-conf-med    {{ background: rgba(77,163,166,0.12); }}
-.fc-conf-med .fc-conf-label  {{ color: var(--accent-teal); }}
-.fc-conf-low    {{ background: rgba(135,142,158,0.09); }}
-.fc-conf-low .fc-conf-label  {{ color: var(--text-faint); }}
-.fc-conf-low .fc-conf-num    {{ color: var(--text-secondary); }}
-
-/* Regime changes */
+/* Possible breaks */
 .fc-regime-chip {{ display: inline-flex; align-items: center; padding: 0.2rem 0.55rem; border-radius: 4px; font-size: 0.75rem; font-weight: 700; font-family: var(--font-brand); color: var(--accent); background: rgba(74,158,255,0.10); cursor: help; }}
 
 /* Outlier row */
@@ -792,6 +746,7 @@ def render_families(
 @media (max-width: 768px)  {{
   .families-grid {{ grid-template-columns: 1fr; }}
   .families-shell {{ padding: 0.75rem 0.75rem 2.5rem; }}
+  .families-metrics-bar {{ flex-wrap: wrap; max-width: 100%; }}
   #compare-chart {{ min-height: 180px; }}
 }}
 </style>"""
@@ -803,15 +758,15 @@ def render_families(
   <section class="families-header-row">
     <div class="families-header-text">
       <h1 class="families-title">ECO Families</h1>
-      <p class="families-subtitle">Family-level performance, tier mix, trend direction, and engine–human outliers across the tracked opening set.</p>
+      <p class="families-subtitle">White's win rates, tiers, fitted trends and engine gaps by ECO family. Win rates and trends come from the openings with enough games. The counts include openings without data.</p>
     </div>
     <div class="families-metrics-bar">
       <div class="metric-tile">
-        <p class="metric-label">Tracked Openings</p>
+        <p class="metric-label">Catalog Openings</p>
         <p class="metric-value">{total_ecos}</p>
       </div>
       <div class="metric-tile">
-        <p class="metric-label">Weighted Avg Win Rate</p>
+        <p class="metric-label">Mean Family Win Rate</p>
         <p class="metric-value">{mean_text}</p>
       </div>
       <div class="metric-tile">
@@ -846,7 +801,7 @@ def render_families(
         "Families",
         _nav_html("families.html"),
         body,
-        head_extras=PLOTLY_CDN_SCRIPT + fam_css,
+        head_extras=PLOTLY_SCRIPT + fam_css,
         body_extras=module_script,
     )
 

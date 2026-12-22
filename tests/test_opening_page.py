@@ -14,7 +14,7 @@ ORIGIN = "http://opencast.test"
 
 RECORD = {
     "schema_version": SCHEMA_VERSION, "name": "Sicilian Defense", "eco_group": "B", "model_tier": 1, "data_status": "ok",
-    "actuals": [{"month": f"2026-0{m}", "win_rate": 0.48} for m in range(1, 6)], "forecast": [],
+    "actuals": [{"month": f"2026-0{m}", "win_rate": 0.48} for m in range(1, 6)],
     "structural_breaks": [], "lines_driving_trend": [], "trend_direction": "stable", "trend_confidence": "low",
     "narrative": "Text about the gap.", "engine_cp": 44, "engine_reference_score": 0.5404, "human_win_rate": 0.48,
     "human_draw_rate": 0.06, "human_loss_rate": 0.46, "human_expected_score": 0.51, "human_games": 1000,
@@ -33,7 +33,7 @@ def open_page():
                 name = path.rsplit("/", 1)[-1]
                 files = [ASSETS / name, ASSETS / "vendor" / name]
                 if not route.request.url.startswith(ORIGIN):
-                    route.fulfill(content_type="text/javascript", body="window.Plotly = { newPlot() {} };")
+                    route.abort()  # only fonts are loaded from elsewhere
                 elif name == "opening.html":
                     route.fulfill(content_type="text/html", body=render_opening_template())
                 elif name == "openings_data.json":
@@ -68,6 +68,18 @@ def test_engine_box_shows_a_current_record(open_page):
 def test_analysis_text_of_the_record_is_shown_as_plain_text(open_page):
     page = open_page({**RECORD, "narrative": "White scored 51.0% <b>here</b>."})
     assert page.locator("#opening-narrative p").inner_text() == "White scored 51.0% <b>here</b>."
+
+
+def test_the_trend_line_covers_the_months_the_trend_was_fitted_to(open_page):
+    # Long fall, then a rise. A line through all months would fall and contradict its own label.
+    rates = [0.60, 0.56, 0.52, 0.48, 0.44, 0.45, 0.46, 0.47]
+    actuals = [{"month": f"2025-{m:02d}", "win_rate": r} for m, r in enumerate(rates, start=1)]
+    page = open_page({**RECORD, "actuals": actuals, "trend_direction": "rising", "trend_since": "2025-05"})
+    observed, trend = page.evaluate("document.getElementById('opening-chart').data.map(t => ({name: t.name, x: t.x, y: t.y}))")
+    assert (observed["name"], len(observed["x"])) == ("Observed win rate", 8)
+    assert trend["name"] == "Trend (rising)"
+    assert trend["x"] == ["2025-05", "2025-06", "2025-07", "2025-08"]
+    assert trend["y"][-1] > trend["y"][0]
 
 
 def test_opening_without_data_says_so_and_promises_nothing(open_page):

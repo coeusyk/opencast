@@ -36,67 +36,24 @@ def _reps_by_max_delta(engine_df: pd.DataFrame) -> list[str]:
     return reps
 
 
-def _build_panel1_figure(forecasts: pd.DataFrame, engine_df: pd.DataFrame) -> go.Figure:
+def _build_panel1_figure(history: pd.DataFrame, engine_df: pd.DataFrame) -> go.Figure:
     fig = go.Figure()
-    top_ecos = _reps_by_max_delta(engine_df)
-    all_break_months: set = set()
-
-    for eco, color in zip(top_ecos, LINE_COLORS):
-        grp = forecasts[forecasts["eco"] == eco].copy()
+    for eco, color in zip(_reps_by_max_delta(engine_df), LINE_COLORS):
+        grp = history[history["eco"] == eco].sort_values("month")
         if grp.empty:
             continue
-
-        grp["month"] = pd.to_datetime(grp["month"])
-        grp = grp.sort_values("month")
-        actuals = grp[grp["is_forecast"] == False]
-        fc_rows = grp[grp["is_forecast"] == True]
-
         fig.add_trace(
             go.Scatter(
-                x=actuals["month"],
-                y=actuals["actual"],
+                x=pd.to_datetime(grp["month"]),
+                y=grp["actual"],
                 name=eco,
                 mode="lines",
                 line=dict(color=color, width=2),
             )
         )
 
-        if not fc_rows.empty:
-            fig.add_trace(
-                go.Scatter(
-                    x=fc_rows["month"],
-                    y=fc_rows["forecast"],
-                    name=f"{eco} forecast",
-                    mode="lines",
-                    line=dict(color=color, dash="dash", width=1.5),
-                    showlegend=False,
-                )
-            )
-            fig.add_trace(
-                go.Scatter(
-                    x=pd.concat([fc_rows["month"], fc_rows["month"].iloc[::-1]]),
-                    y=pd.concat([fc_rows["upper_ci"], fc_rows["lower_ci"].iloc[::-1]]),
-                    fill="toself",
-                    fillcolor=_hex_to_rgba(color),
-                    line=dict(color="rgba(0,0,0,0)"),
-                    showlegend=False,
-                    name=f"{eco} CI",
-                )
-            )
-
-        breaks = actuals[actuals["structural_break"] == True]["month"]
-        for brk in breaks:
-            all_break_months.add(brk)
-
-    if all_break_months:
-        for brk in sorted(all_break_months)[-3:]:
-            fig.add_vline(
-                x=brk.timestamp() * 1000,
-                line=dict(color="rgba(255,255,255,0.15)", dash="dot", width=1),
-            )
-
     fig.update_layout(
-        title="Win Rate Forecast by Opening",
+        title="Observed Monthly Win Rate, One Opening per ECO Family",
         xaxis_title="Month",
         yaxis_title="White Win Rate",
         legend=dict(
@@ -269,9 +226,6 @@ FAMILY_ISSUE_COLORS: dict[str, str] = {
 }
 _FAMILIES_ORDER = ["A", "B", "C", "D", "E"]
 _PLOTLY_CFG = {"scrollZoom": False, "displayModeBar": False}
-PLOTLY_CDN_SCRIPT = (
-    '<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>'
-)
 
 
 def _sort_month_keys(months: list[str]) -> list[str]:
@@ -426,7 +380,7 @@ def _build_regime_scatter_figure(
 
     if not points or (min_points > 0 and len(points) < min_points):
         empty_msg = (
-            "No significant regime changes detected."
+            "Too few detected breaks to draw a chart."
             if min_points > 0
             else "No structural break data available."
         )
@@ -487,9 +441,8 @@ def _build_compare_families_figure(openings_data: dict) -> go.Figure:
     fm = _family_monthly_from_openings(openings_data)
     compare_months = min(_config_int("dashboard_compare_months", 24), max_tracked_months())
 
-    all_months = _sort_month_keys([
-        m for fam in _FAMILIES_ORDER for m in (fm.get(fam) or {})
-    ])
+    # Each month once, although every family has it.
+    all_months = _sort_month_keys(list({m for fam in _FAMILIES_ORDER for m in (fm.get(fam) or {})}))
     months = all_months[-compare_months:] if all_months else []
     x_vals = [pd.to_datetime(m) for m in months]
 

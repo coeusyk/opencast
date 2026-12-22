@@ -12,8 +12,6 @@ PUBLISHED = Path(__file__).resolve().parent.parent / "data" / "output" / "dashbo
 FULL = {
     "actuals": [{"month": "2023-01", "win_rate": 0.50}, {"month": "2026-03", "win_rate": 0.49}],
     "trend_since": "2025-04", "trend_direction": "falling", "trend_slope_per_month": -0.0012, "trend_r_squared": 0.62,
-    "forecast": [{"month": "2026-04", "value": 0.485, "lower": 0.47, "upper": 0.5},
-                 {"month": "2026-06", "value": 0.48, "lower": 0.46, "upper": 0.5}], "forecast_quality": "medium",
     "human_expected_score": 0.5105, "human_games": 1234567, "engine_reference_score": 0.5404, "delta": -0.0299,
     "interpretation": "human score is close to the engine reference",
     "latest_observed_month": "2026-05", "data_completeness": "suspected_partial",
@@ -30,7 +28,6 @@ def test_full_record():
         "counting a draw as half a point. "
         "Between April 2025 and March 2026 the monthly win rate fell by about 0.12 pp a month. "
         "A straight line explains 62% of its variation. "
-        "The forecast win rate for June 2026 is 48.0%, with a 95% range from 46.0% to 50.0% and medium confidence. "
         "The engine reference score is 54.0%, and the human score is close to the engine reference (-2.99 pp). "
         "The reference is a rule of thumb, so the gap does not show how hard or how well played the opening is. "
         "Newer games up to May 2026 are stored but not used, because that month is suspected partial."
@@ -52,11 +49,6 @@ def test_no_clear_trend_is_said_plainly():
 def test_too_few_months_for_a_trend():
     text = explain(_without(trend_since=None, trend_direction="stable"))
     assert "There are too few recent months to judge a trend." in text
-
-
-def test_missing_forecast_is_left_out():
-    assert "forecast" not in explain(_without(forecast=[]))
-    assert "forecast" not in explain(_without(forecast=[{"month": "2026-04", "value": None, "lower": None, "upper": None}]))
 
 
 @pytest.mark.parametrize("change", [

@@ -57,8 +57,7 @@ def test_findings_report_the_latest_month_with_observed_games_and_its_status(run
     assert findings["data_completeness"] == "suspected_partial"
     assert findings["schema_version"] == SCHEMA_VERSION
     assert "month" not in findings
-    assert ("Analysis uses accepted months up to 2026-05. The latest observed month, 2026-06, is suspected partial "
-            "and left out.") in markdown
+    assert "May 2026 to May 2026. June 2026 is stored but incomplete, and is not used." in markdown
 
 
 def test_findings_keep_observed_and_reference_scores_apart(run):

@@ -23,18 +23,8 @@ CONFIG_JSON = os.path.join(_REPO_ROOT, "config.json")
 OUTPUT_DIR = os.path.join(_REPO_ROOT, "data", "output", "dashboard")
 ASSETS_DIR = os.path.join(OUTPUT_DIR, "assets")
 
-FORECAST_COLUMNS = [
-    "eco",
-    "opening_name",
-    "month",
-    "actual",
-    "forecast",
-    "lower_ci",
-    "upper_ci",
-    "is_forecast",
-    "structural_break",
-    "model_tier",
-]
+# The observed part of forecasts.csv. The forecasts in that file are kept as research output and never published.
+HISTORY_COLUMNS = ["eco", "opening_name", "month", "actual", "is_forecast", "structural_break", "model_tier"]
 
 
 # Engine-human fields copied from engine_delta.csv into each opening record.
@@ -51,16 +41,10 @@ ENGINE_FIELDS = {
 }
 
 
-def _safe_read_forecasts() -> pd.DataFrame:
-    try:
-        df = pd.read_csv(FORECASTS_CSV)
-    except Exception:
-        return pd.DataFrame(columns=FORECAST_COLUMNS)
-
-    for col in FORECAST_COLUMNS:
-        if col not in df.columns:
-            df[col] = None
-    return filter_dataframe_to_tracked_window(df, "month")
+def _read_history() -> pd.DataFrame:
+    """Observed monthly win rates with their detected breaks. This is the only reader of forecasts.csv for the site."""
+    df = pd.read_csv(FORECASTS_CSV)
+    return filter_dataframe_to_tracked_window(df.loc[~df["is_forecast"], HISTORY_COLUMNS], "month")
 
 
 def _load_findings_json() -> dict | None:
@@ -161,7 +145,7 @@ def _top_lines_for_opening(move_stats_df: pd.DataFrame | None, eco: str, limit: 
 
 
 def _serialize_openings_data(
-    forecasts: pd.DataFrame,
+    history: pd.DataFrame,
     engine_df: pd.DataFrame,
     catalog: pd.DataFrame,
     long_tail_df: pd.DataFrame | None = None,
@@ -170,21 +154,19 @@ def _serialize_openings_data(
     recency: dict[str, dict] | None = None,
 ) -> dict[str, dict]:
     ecos = catalog["eco"].astype(str).tolist() if (not catalog.empty and "eco" in catalog.columns) else []
-    if not ecos and not forecasts.empty and "eco" in forecasts.columns:
-        ecos = sorted(forecasts["eco"].dropna().astype(str).unique().tolist())
+    if not ecos and not history.empty and "eco" in history.columns:
+        ecos = sorted(history["eco"].dropna().astype(str).unique().tolist())
 
     serialized: dict[str, dict] = {}
 
     for eco in ecos:
-        fc_eco = forecasts[forecasts["eco"] == eco].copy()
-        if not fc_eco.empty:
-            fc_eco = fc_eco.sort_values("month")
+        observed = history[history["eco"] == eco].sort_values("month")
 
         cat_row = catalog[catalog["eco"] == eco] if not catalog.empty else pd.DataFrame()
         name = (
             str(cat_row["name"].iloc[0])
             if (not cat_row.empty and "name" in cat_row.columns)
-            else (str(fc_eco["opening_name"].iloc[0]) if not fc_eco.empty else eco)
+            else (str(observed["opening_name"].iloc[0]) if not observed.empty else eco)
         )
 
         model_tier = None
@@ -194,41 +176,11 @@ def _serialize_openings_data(
             except Exception:
                 model_tier = None
 
-        actuals_rows = fc_eco[fc_eco["is_forecast"] == False] if not fc_eco.empty else pd.DataFrame()
-        forecast_rows = fc_eco[fc_eco["is_forecast"] == True] if not fc_eco.empty else pd.DataFrame()
-
-        actuals = []
-        for _, row in actuals_rows.iterrows():
-            if pd.notna(row.get("actual")):
-                actuals.append({"month": str(row["month"]), "win_rate": float(row["actual"])})
-
-        forecast = []
-        for _, row in forecast_rows.iterrows():
-            forecast.append(
-                {
-                    "month": str(row["month"]),
-                    "value": float(row["forecast"]) if pd.notna(row.get("forecast")) else None,
-                    "lower": float(row["lower_ci"]) if pd.notna(row.get("lower_ci")) else None,
-                    "upper": float(row["upper_ci"]) if pd.notna(row.get("upper_ci")) else None,
-                }
-            )
-
-        forecast_quality = None
-        model_name = None
-        if not forecast_rows.empty and "forecast_quality" in forecast_rows.columns:
-            qual = forecast_rows["forecast_quality"].dropna().astype(str)
-            if not qual.empty:
-                forecast_quality = str(qual.iloc[0]).lower()
-        if not forecast_rows.empty and "model_name" in forecast_rows.columns:
-            names = forecast_rows["model_name"].dropna().astype(str)
-            if not names.empty:
-                model_name = str(names.iloc[0])
-
-        structural_breaks = []
-        if not fc_eco.empty and "structural_break" in fc_eco.columns:
-            structural_breaks = sorted(
-                fc_eco[fc_eco["structural_break"] == True]["month"].astype(str).dropna().unique().tolist()
-            )
+        actuals = [
+            {"month": str(row["month"]), "win_rate": float(row["actual"])}
+            for _, row in observed.iterrows() if pd.notna(row["actual"])
+        ]
+        structural_breaks = sorted(observed[observed["structural_break"] == True]["month"].astype(str).unique().tolist())
 
         ed_row = engine_df[engine_df["eco"] == eco] if not engine_df.empty else pd.DataFrame()
         engine_fields = {
@@ -259,9 +211,6 @@ def _serialize_openings_data(
         sig = (trend_signals or {}).get(eco)
         latest_tracked_month = latest_month_str(row["month"] for row in actuals)
         lines_driving_trend = _top_lines_for_opening(move_stats_df, eco)
-        if model_tier == 3:
-            forecast_quality = None
-            model_name = None
         serialized[eco] = {
             "schema_version": SCHEMA_VERSION,
             "name": name,
@@ -272,7 +221,6 @@ def _serialize_openings_data(
             "latest_tracked_month": latest_tracked_month,
             "latest_observed_month": seen.get("latest_observed_month"),
             "data_completeness": seen.get("data_completeness"),
-            "forecast": forecast,
             "structural_breaks": structural_breaks,
             **engine_fields,
             # Cached 1.x pages hide their engine box only when this field is null.
@@ -283,8 +231,6 @@ def _serialize_openings_data(
             "trend_confidence": sig.confidence if sig else "low",
             "trend_streak_months": sig.sustained_months if sig else 0,
             "trend_since": sig.since if sig else None,
-            "forecast_quality": forecast_quality,
-            "model_name": model_name,
             "lines_driving_trend": lines_driving_trend,
             **lt_stats,
         }

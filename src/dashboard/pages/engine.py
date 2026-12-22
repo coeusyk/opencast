@@ -13,7 +13,7 @@ from ..charts import (
     _flatten_regime_points,
 )
 from ..data_access import _config_float, _config_int
-from ..shell import _nav_html, _page_shell
+from ..shell import PLOTLY_SCRIPT, _nav_html, _page_shell
 
 FAMILY_COLORS: dict[str, str] = {
     "A": "#7B9FFF",
@@ -45,7 +45,6 @@ const DIVERGENCE_TABLE_ROWS = __DIVERGENCE_ROWS__;
     .map(([eco, d]) => ({
       eco, name: d.name || eco,
       delta: d.delta, engine_cp: d.engine_cp,
-      forecast_quality: d.forecast_quality,
       model_tier: d.model_tier
     }));
 
@@ -102,14 +101,6 @@ function buildDivergenceTables(openings) {
   if (!section) return;
   if (!openings.length) { section.style.display = "none"; return; }
 
-  function confChip(quality) {
-    if (!quality) return `<span style="color:var(--text-faint)">—</span>`;
-    const colors = {high:"#7BE495", medium:"#F6C177", low:"#8b8b8f"};
-    const label  = quality === "medium" ? "med" : quality;
-    const color  = colors[quality] || "#8b8b8f";
-    return `<span style="padding:0.1rem 0.4rem;border-radius:4px;font-size:0.7rem;font-weight:600;background:rgba(255,255,255,0.05);color:${color}">${label}</span>`;
-  }
-
   function makeTable(rows, side) {
     const sorted = [...rows]
       .sort((a, b) => side === "pos" ? b.delta - a.delta : a.delta - b.delta)
@@ -126,18 +117,16 @@ function buildDivergenceTables(openings) {
           `<td class="divergence-name-cell" title="${esc(d.name)}">${esc(d.name)}</td>` +
           `<td style="color:var(--text-secondary);font-variant-numeric:tabular-nums;text-align:right">${cp}</td>` +
           `<td style="color:${dColor};font-weight:600;font-variant-numeric:tabular-nums;text-align:right">${dStr} pp</td>` +
-          `<td style="text-align:center">${confChip(d.forecast_quality)}</td>` +
         `</tr>`
       );
     }).join("");
     return (
       `<table class="data-table divergence-table">` +
         `<thead><tr>` +
-          `<th style="width:12%">ECO</th>` +
-          `<th style="width:38%">OPENING NAME</th>` +
-          `<th style="width:16%;text-align:right">ENGINE CP</th>` +
-          `<th style="width:18%;text-align:right">\u0394 (PP)</th>` +
-          `<th style="width:16%;text-align:center" title="Confidence in the win-rate forecast, not in the gap">FCST CONF.</th>` +
+          `<th style="width:14%">ECO</th>` +
+          `<th style="width:46%">OPENING NAME</th>` +
+          `<th style="width:19%;text-align:right">ENGINE CP</th>` +
+          `<th style="width:21%;text-align:right">\u0394 (PP)</th>` +
         `</tr></thead>` +
         `<tbody>${trs}</tbody>` +
       `</table>`
@@ -319,7 +308,8 @@ def render_engine(openings_data: dict) -> str:
 
     subtitle = (
         f"Observed human results next to an engine-derived reference score for {n_evaluated} openings. "
-        f"The reference is a heuristic, not a prediction for these players."
+        f"The reference is a heuristic, not a prediction for these players. The gap is descriptive. It was never "
+        f"validated as a measure of difficulty, and it does not show why results differ. It is no reason to choose an opening."
     )
 
     divergence_rows = _config_int("dashboard_divergence_table_rows", 12)
@@ -339,14 +329,14 @@ def render_engine(openings_data: dict) -> str:
         )
         regime_mount_html = regime_fig.to_html(
             full_html=False,
-            include_plotlyjs="cdn",
+            include_plotlyjs=False,
             config=_PLOTLY_CFG,
             div_id="regime-chart-plot",
         )
     else:
         regime_mount_html = (
             '<p style="padding:1.5rem 0;text-align:center;color:var(--text-faint);'
-            'font-size:0.85rem">No significant regime changes detected.</p>'
+            'font-size:0.85rem">Too few detected breaks to draw a chart.</p>'
         )
 
     body = f"""
@@ -354,7 +344,7 @@ def render_engine(openings_data: dict) -> str:
 
   <!-- Header -->
   <section class="engine-header">
-    <h1 class="engine-title">Engine Signals</h1>
+    <h1 class="engine-title">Engine Comparison</h1>
     <p class="engine-subtitle">{_esc(subtitle)}</p>
   </section>
 
@@ -370,7 +360,7 @@ def render_engine(openings_data: dict) -> str:
     <h2 class="engine-section-title">Human Expected Score vs Engine Reference</h2>
     <p class="engine-section-subtitle">
       Delta = human expected score minus engine reference score, both for White.
-      Expected score counts a draw as half a win (2000-rated blitz, all tracked months).
+      Expected score counts a draw as half a win (2000-rated blitz, all accepted months).
       The reference converts Stockfish centipawns (depth 20) with the Lichess winning-chances curve,
       which was fitted on rapid games rated 2300 and above.
       Top {divergence_rows} per side by absolute delta. Tier-1 openings only.
@@ -422,11 +412,13 @@ def render_engine(openings_data: dict) -> str:
 
   <!-- Section 3: Structural Break Events -->
   <section class="engine-section" id="regime-section">
-    <h2 class="engine-section-title">Structural Break Events</h2>
+    <h2 class="engine-section-title">Possible Breaks in the Win-Rate Series</h2>
     <p class="engine-section-subtitle">
-      Months where a win-rate regime change was detected.
-      These often mark when a new engine line entered widespread human play.
-      Dot size scaled by absolute engine evaluation (centipawns).
+      Months where a Chow scan found the largest change in an opening's win-rate line.
+      The scan is not corrected for trying many months: it also flags about one in nine series
+      that contain no change, so some of these dots are chance. They show no cause.
+      Dot size scaled by absolute engine evaluation (centipawns), openings within
+      {regime_min_cp:g} centipawns of equality left out.
     </p>
     <div id="regime-chart-mount">
       {regime_mount_html}
@@ -440,6 +432,6 @@ def render_engine(openings_data: dict) -> str:
         "Engine",
         _nav_html("engine.html"),
         body,
-        head_extras=_ENGINE_CSS,
+        head_extras=PLOTLY_SCRIPT + _ENGINE_CSS,
         body_extras=f'<script>{engine_js}</script>',
     )

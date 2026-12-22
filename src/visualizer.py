@@ -15,7 +15,7 @@ from .dashboard.data_access import (
 	OUTPUT_DIR,
 	_load_findings_json,
 	_load_runtime_config,
-	_safe_read_forecasts,
+	_read_history,
 	_serialize_openings_data,
 	_top_lines_for_opening,
 )

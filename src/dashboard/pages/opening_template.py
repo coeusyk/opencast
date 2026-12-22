@@ -1,7 +1,7 @@
 import json
 
 from ..tokens import ACCENT, BODY_FONT, DISPLAY_FONT, ECO_COLORS, GRID_COLOR, PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY
-from ..shell import _nav_html, _page_shell
+from ..shell import PLOTLY_SCRIPT, _nav_html, _page_shell
 
 
 def render_opening_template() -> str:
@@ -9,8 +9,6 @@ def render_opening_template() -> str:
 <h1 id="opening-title">Opening Detail</h1>
 <p style="margin:-0.25rem 0 0.6rem 0; display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
   <span id="opening-tier-badge"></span>
-  <span id="opening-model-badge"></span>
-  <span id="opening-forecast-quality-badge"></span>
 </p>
 <p style="margin:0 0 1rem 0;">
   <a id="back-to-openings" href="openings.html" style="color:{TEXT_SECONDARY}; text-decoration:none; font-size:0.85rem;">&larr; All openings</a>
@@ -38,7 +36,7 @@ def render_opening_template() -> str:
 </div>
 <div id="historical-summary-box" class="engine-box" style="display:none;margin-bottom:1.5rem;"></div>
 <div id="opening-chart"></div>
-<div id="forecast-stats-box" class="engine-box" style="display:none;margin-top:1.1rem;margin-bottom:1.5rem;"></div>
+<div id="trend-stats-box" class="engine-box" style="display:none;margin-top:1.1rem;margin-bottom:1.5rem;"></div>
 <div id="breaks-box" class="engine-box" style="display:none;margin-bottom:1.5rem;"></div>
 <div id="lines-box" class="engine-box" style="display:none;"></div>
 <div id="engine-box" class="engine-box" style="display:none;"></div>
@@ -49,10 +47,6 @@ def render_opening_template() -> str:
   .tier-badge-1 {{background:rgba(74,158,255,0.18);color:#4a9eff;}}
   .tier-badge-2 {{background:rgba(169,117,255,0.18);color:#a975ff;}}
   .tier-badge-3 {{background:rgba(139,139,143,0.2);color:{TEXT_SECONDARY};}}
-  .meta-badge {{display:inline-block;padding:0.15em 0.55em;border-radius:4px;font-size:0.75rem;font-weight:500;letter-spacing:0.02em;background:rgba(255,255,255,0.08);color:{TEXT_PRIMARY};}}
-  .quality-high {{background:rgba(123,228,149,0.18);color:#7BE495;}}
-  .quality-medium {{background:rgba(246,193,119,0.18);color:#F6C177;}}
-  .quality-low {{background:rgba(242,141,166,0.18);color:#F28DA6;}}
   .stat-chip {{
     display:flex;
     flex-direction:column;
@@ -217,8 +211,7 @@ window.__OPENCAST_FALLBACK_NARRATIVE__ = "No analysis available yet.";
         + '\n<script src="assets/jquery-3.7.1.min.js"></script>'
         + '\n<script src="assets/chess-0.10.3.min.js"></script>'
         + '\n<script src="assets/chessboard-1.0.0.min.js"></script>'
-        + '\n<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>'
-        + '\n'
+        + f'\n{PLOTLY_SCRIPT}\n'
         + theme_script
         + '\n<script defer src="assets/opening.js"></script>'
     )

@@ -21,8 +21,8 @@ ASSETS = Path(__file__).resolve().parent.parent / "src" / "assets"
 def _opening(name, tier, win_rate, delta):
     return {
         "name": name, "eco_group": None, "model_tier": tier, "data_status": "ok",
-        "actuals": [{"month": "2026-01-01", "win_rate": win_rate}], "forecast": [],
-        "structural_breaks": [], "delta": delta, "forecast_quality": "high",
+        "actuals": [{"month": "2026-01-01", "win_rate": win_rate}],
+        "structural_breaks": [], "delta": delta,
         "narrative": "", "lines_driving_trend": [], "trend_direction": "stable",
     }
 

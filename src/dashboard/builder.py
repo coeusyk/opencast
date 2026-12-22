@@ -19,7 +19,7 @@ from .data_access import (
     OUTPUT_DIR,
     PROCESSED_CSV,
     _load_findings_json,
-    _safe_read_forecasts,
+    _read_history,
     _serialize_openings_data,
 )
 from .pages.engine import render_engine
@@ -33,7 +33,7 @@ from ..report import _forecast_directions
 def run_visualizer() -> None:
     os.makedirs(ASSETS_DIR, exist_ok=True)
 
-    forecasts = _safe_read_forecasts()
+    history = _read_history()
     engine_df = read_engine_delta(ENGINE_CSV) if os.path.exists(ENGINE_CSV) else pd.DataFrame()
     catalog = pd.read_csv(CATALOG_CSV) if os.path.exists(CATALOG_CSV) else pd.DataFrame()
     findings = _load_findings_json()
@@ -56,6 +56,7 @@ def run_visualizer() -> None:
         "chess-0.10.3.min.js",
         "chessboard-1.0.0.min.js",
         "chessboard-1.0.0.min.css",
+        "plotly-basic-2.35.2.min.js",
     ):
         src = assets_root / asset_name
         if not src.exists():
@@ -86,10 +87,10 @@ def run_visualizer() -> None:
     else:
         print(f"Warning: opening lines source not found at {opening_lines_src}")
 
-    _, trend_signals = _forecast_directions(forecasts)
+    _, trend_signals = _forecast_directions(history)
     observed, status = pd.read_csv(PROCESSED_CSV), month_status()
     openings_data = _serialize_openings_data(
-        forecasts,
+        history,
         engine_df,
         catalog,
         long_tail_df,
@@ -99,7 +100,7 @@ def run_visualizer() -> None:
     )
 
     overview_html = render_overview(
-        forecasts,
+        history,
         engine_df,
         findings,
         trend_signals=trend_signals,
@@ -111,7 +112,7 @@ def run_visualizer() -> None:
     print(f"Overview written -> {overview_path}")
 
     if not catalog.empty:
-        openings_html = render_openings_table(forecasts, engine_df, catalog)
+        openings_html = render_openings_table(history, engine_df, catalog)
         openings_path = os.path.join(OUTPUT_DIR, "openings.html")
         Path(openings_path).write_text(openings_html, encoding="utf-8")
         print(f"Openings table written -> {openings_path}")
@@ -131,7 +132,7 @@ def run_visualizer() -> None:
     if stale_dir.exists() and stale_dir.is_dir():
         shutil.rmtree(stale_dir)
 
-    families_html = render_families(forecasts, engine_df=engine_df, catalog=catalog, openings_data=openings_data)
+    families_html = render_families(history, engine_df=engine_df, catalog=catalog, openings_data=openings_data)
     families_path = os.path.join(OUTPUT_DIR, "families.html")
     Path(families_path).write_text(families_html, encoding="utf-8")
     print(f"Families page written -> {families_path}")
