@@ -2,11 +2,11 @@
 
 OpenCast is a data pipeline that fetches monthly win-rate snapshots from the Lichess Opening Explorer API, builds per-opening time series, forecasts future win rates, and compares observed human scores at 2000-rated blitz with a reference score derived from Stockfish's evaluation. The reference is a heuristic, not a calibrated prediction. [READING_OPENCAST.md](READING_OPENCAST.md) explains how to read the gap.
 
-![GitHub Pages](https://img.shields.io/github/deployments/coeusyk/opencast/github-pages?label=pages&style=flat-square)
+[![Pages](https://img.shields.io/badge/pages-live-brightgreen?style=flat-square&logo=github)](https://coeusyk.github.io/opencast/)
 ![Last Update](https://img.shields.io/github/last-commit/coeusyk/opencast/main?label=last+update&style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square&logo=python&logoColor=white)
 ![Rust](https://img.shields.io/badge/rust-1.75%2B-orange?style=flat-square&logo=rust&logoColor=white)
-![License](https://img.shields.io/github/license/coeusyk/opencast?style=flat-square)
+![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
 
 ---
 
